@@ -53,11 +53,13 @@ jobs:
           Start-Sleep 10
           if ($app.HasExited) { throw "the running copy did not stay up" }
           Remove-Item installed\_internal\raw_sorter\models\README.md
+          Set-Content installed\_internal\left-over.txt "from an older version"
           $setup = Start-Process -PassThru -FilePath dist\RAWSorter-Setup.exe -ArgumentList "/SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /LOG=`"$pwd\update.log`" /RELAUNCH=1"
           if (-not $setup.WaitForExit(300000)) { throw "installer hangs" }
           Get-Content update.log -Tail 25
           if ($setup.ExitCode -ne 0) { throw "update failed with exit code $($setup.ExitCode)" }
           if (-not (Test-Path installed\_internal\raw_sorter\models\README.md)) { throw "files were not replaced" }
+          if (Test-Path installed\_internal\left-over.txt) { throw "old files were left behind" }
           Start-Sleep 5
           if (-not (Get-Process RAWSorter -ErrorAction SilentlyContinue)) { throw "the new version was not started" }
           Stop-Process -Name RAWSorter -Force

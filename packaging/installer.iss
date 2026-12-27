@@ -30,6 +30,10 @@ CloseApplications=yes
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
+[InstallDelete]
+; parts of an older version that this one no longer has
+Type: filesandordirs; Name: "{app}\_internal"
+
 [Files]
 Source: "..\dist\RAWSorter\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
