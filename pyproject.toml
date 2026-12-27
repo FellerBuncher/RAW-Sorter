@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "raw-sorter"
+version = "3.5.0"
+description = "Recognise, rate and sort RAW photos (airshow, wildlife, landscape, portrait, sport...) into 1-5 star folders and an Unsharp folder, learning your taste."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = [
+    "numpy>=1.24",
+    "Pillow>=10.0",
+    "rawpy>=0.21",
+    "PySide6>=6.6",
+    "onnxruntime>=1.17",
+    "opencv-python-headless>=4.8,<5",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7", "pyinstaller>=6"]
+
+[project.scripts]
+raw-sorter = "raw_sorter.cli:main"
+
+[project.gui-scripts]
+raw-sorter-app = "raw_sorter.gui.app:run"
+
+[tool.setuptools.packages.find]
+include = ["raw_sorter*"]
+
+[tool.setuptools.package-data]
+raw_sorter = ["models/*.onnx", "models/*.md"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

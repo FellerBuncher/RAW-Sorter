@@ -1,0 +1,76 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -e ".[dev]"
+      - run: python -m pytest -q
+        env:
+          QT_QPA_PLATFORM: offscreen
+
+  installer:
+    needs: test
+    runs-on: windows-latest
+    permissions:
+      contents: write          # to attach the installer to a release
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -e ".[dev]"
+      - name: Build app and installer
+        run: ./packaging/build.ps1
+      - name: Check the installed app really works (no Python involved)
+        run: |
+          python -c "from tests.conftest import make_airshow_photo as m; import os; os.makedirs('smoke', exist_ok=True); [m(i, blur=6 if i > 9 else 0).save(f'smoke/IMG_{i:04d}.jpg') for i in range(12)]"
+          Start-Process -Wait -FilePath dist\RAWSorter-Setup.exe -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /CURRENTUSER /DIR=`"$pwd\installed`""
+          $p = Start-Process -Wait -PassThru -FilePath installed\RAWSorter.exe -ArgumentList "smoke --include-jpeg"
+          Get-Content smoke\Sorted\report.csv
+          if ($p.ExitCode -ne 0) { throw "RAWSorter.exe exited with $($p.ExitCode)" }
+          $files = Get-ChildItem smoke\Sorted -Recurse -Filter *.jpg
+          $files | Group-Object { $_.Directory.Parent.Name + '\' + $_.Directory.Name } | Format-Table Count, Name
+          $sorted = @($files).Count
+          $unsharp = @($files | Where-Object { $_.Directory.Name -eq 'Unsharp' }).Count
+          if ($sorted -ne 12 -or $unsharp -ne 2) { throw "Expected 12 sorted / 2 unsharp, got $sorted / $unsharp" }
+          if (-not (Test-Path installed\unins000.exe)) { throw "No uninstaller" }
+      - name: Update while RAW Sorter is still running (as the in-app update does it)
+        run: |
+          New-Item -ItemType Directory watch | Out-Null
+          $app = Start-Process -PassThru -FilePath installed\RAWSorter.exe -ArgumentList "watch --include-jpeg --watch 2"
+          Start-Sleep 10
+          if ($app.HasExited) { throw "the running copy did not stay up" }
+          Remove-Item installed\_internal\raw_sorter\models\README.md
+          $setup = Start-Process -PassThru -FilePath dist\RAWSorter-Setup.exe -ArgumentList "/SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /LOG=`"$pwd\update.log`" /RELAUNCH=1"
+          if (-not $setup.WaitForExit(300000)) { throw "installer hangs" }
+          Get-Content update.log -Tail 25
+          if ($setup.ExitCode -ne 0) { throw "update failed with exit code $($setup.ExitCode)" }
+          if (-not (Test-Path installed\_internal\raw_sorter\models\README.md)) { throw "files were not replaced" }
+          Start-Sleep 5
+          if (-not (Get-Process RAWSorter -ErrorAction SilentlyContinue)) { throw "the new version was not started" }
+          Stop-Process -Name RAWSorter -Force
+          Start-Sleep 2
+      - name: Uninstall
+        run: Start-Process -Wait -FilePath installed\unins000.exe -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RAWSorter-Setup
+          path: dist/RAWSorter-Setup.exe
+      - name: Publish release (version tags)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/RAWSorter-Setup.exe
+          generate_release_notes: true
