@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
 from .. import __version__, developer, updater
 from ..analyze import Analysis, analyze_many, default_workers
 from ..classify import CATEGORIES, LABELS
+from ..focus import focus_points
 from ..loader import find_photos, load_preview
 from ..organizer import FOLDERS, sync, target_folder, up_to_date
 from ..learning import FULL_AT
@@ -29,7 +30,8 @@ from .widgets import CountDelegate, CountRole, DetailPanel, ItemRole, PhotoDeleg
 APP = "RAW Sorter"
 ALL, REVIEW, DARK, TODO, ERRORS = "all", "review", "dark", "todo", "errors"
 KEYS = ("<b>1–5</b> rate · <b>X</b> unsharp · <b>Space</b> accept · <b>0</b> clear · <b>Ctrl+Z</b> undo · "
-        "<b>← →</b> browse · <b>double-click</b> / <b>F</b> full screen<br><b>Ctrl/Shift+click</b>, <b>Ctrl+A</b>: select several, then rate, set the kind or "
+        "<b>← →</b> browse · <b>double-click</b> / <b>F</b> full screen · <b>Z</b> 100% there · "
+        "<b>O</b> overexposure · <b>P</b> focus points<br><b>Ctrl/Shift+click</b>, <b>Ctrl+A</b>: select several, then rate, set the kind or "
         "name them all at once")
 
 
@@ -63,7 +65,7 @@ class Photos(QAbstractListModel):
         super().__init__(parent)
         self.items: list[Item] = []
 
-    def rowCount(self, parent=QModelIndex()) -> int:  # noqa: N802
+    def rowCount(self, parent=QModelIndex()) -> int:
         return 0 if parent.isValid() else len(self.items)
 
     def data(self, index, role=Qt.ItemDataRole.DisplayRole):
@@ -97,7 +99,7 @@ class Filter(QSortFilterProxyModel):
         self.invalidate()
         self.sort(0)
 
-    def filterAcceptsRow(self, row, parent) -> bool:  # noqa: N802
+    def filterAcceptsRow(self, row, parent) -> bool:
         it = self.sourceModel().items[row]
         if it.failed:
             return self.rating in (ALL, ERRORS) and self.kind == ALL
@@ -106,7 +108,7 @@ class Filter(QSortFilterProxyModel):
                  (self.rating == REVIEW and not it.confirmed and needs_review(it.prediction)) or
                  (self.rating == DARK and not it.exposure and dark_ev(it.analysis, it.category) > 0)))
 
-    def lessThan(self, left, right) -> bool:  # noqa: N802
+    def lessThan(self, left, right) -> bool:
         a, b = left.data(ItemRole), right.data(ItemRole)
         if self.order == 1:
             return (a.rating or 0, a.prediction.score if a.prediction else 0) > (
@@ -156,7 +158,7 @@ class Job(QThread):
     def run(self) -> None:
         try:
             self.done.emit(self.fn(self.progress.emit))
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             self.done.emit(e)
 
 
@@ -174,7 +176,7 @@ class Preview(QRunnable):
     def run(self) -> None:
         try:
             full = load_preview(Path(self.path), 100_000)
-        except Exception:  # noqa: BLE001
+        except Exception:
             return self.signals.ready.emit(self.token, self.key, None, None)
         w, h = min(full.width, 480), min(full.height, 320)
         x = max(0, min(full.width - w, int(self.focus[0] * full.width) - w // 2))
@@ -197,7 +199,7 @@ class FullImage(QRunnable):
             if self.ev:
                 import numpy as np
                 full = Image.fromarray(brighten(np.asarray(full), self.ev))
-        except Exception:  # noqa: BLE001
+        except Exception:
             return self.signals.ready.emit(self.token, self.key, None, None)
         self.signals.ready.emit(self.token, self.key, qimage(full), None)
 
@@ -264,7 +266,10 @@ class MainWindow(QMainWindow):
         for key, fn in [(str(n), lambda n=n: self.rate(n)) for n in range(1, 6)] + [
                 ("X", lambda: self.rate(UNSHARP)), ("0", lambda: self.rate(None)), ("Space", self.accept),
                 ("Ctrl+Z", self.undo), ("Ctrl+O", self.choose_folder), ("Right", lambda: self.step(1)),
-                ("Left", lambda: self.step(-1)), ("F", self.full_screen), ("Return", self.full_screen)]:
+                ("Left", lambda: self.step(-1)), ("O", self.detail.clipping.click),
+                ("P", self.detail.focus.click), ("F", self.full_screen), ("Return", self.full_screen),
+                ("F11", self.full_screen), ("PgUp", lambda: self.step(-1)), ("PgDown", lambda: self.step(1)),
+                ("Ctrl+,", self.open_settings)]:
             QShortcut(QKeySequence(key), self).activated.connect(fn)
         self.viewer: Viewer | None = None
         self.full_token, self.full_key, self.full_pm = 0, None, None
@@ -412,6 +417,9 @@ class MainWindow(QMainWindow):
         self.detail.kind_changed.connect(self.set_kind)
         self.detail.names_changed.connect(self.set_names)
         self.detail.exposure_set.connect(self.set_exposure)
+        self.detail.clipping.setChecked(self.settings.show_clipping)
+        self.detail.focus.setChecked(self.settings.show_focus)
+        self.detail.marks_changed.connect(self.set_marks)
         split = QSplitter(Qt.Orientation.Horizontal)
         split.setHandleWidth(1)
         for i, w in enumerate((side, self.grid, self.detail)):
@@ -425,11 +433,11 @@ class MainWindow(QMainWindow):
         if folder := QFileDialog.getExistingDirectory(self, "Folder with RAW files", self.qs.value("last_folder", str(Path.home()))):
             self.open_folder(Path(folder))
 
-    def dragEnterEvent(self, e):  # noqa: N802
+    def dragEnterEvent(self, e):
         if e.mimeData().hasUrls():
             e.acceptProposedAction()
 
-    def dropEvent(self, e):  # noqa: N802
+    def dropEvent(self, e):
         p = Path(e.mimeData().urls()[0].toLocalFile())
         self.open_folder(p if p.is_dir() else p.parent)
 
@@ -580,7 +588,7 @@ class MainWindow(QMainWindow):
         rated = [i for i in self.model.items if not i.failed and i.rating is not None]
         if out is None or s.action == "xmp":
             return rated if out is not None else []
-        norm = lambda p: os.path.normcase(os.path.abspath(p))   # noqa: E731
+        norm = lambda p: os.path.normcase(os.path.abspath(p))
         root, placed = norm(out), self.store.placements()
         todo = []
         for i in rated:
@@ -845,6 +853,7 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------ detail
     def show_detail(self, load: bool = False) -> None:
         item = self.current()
+        self.detail.set_focus_points(focus_points(self.place(item)) if item and not item.failed else ())
         self.detail.show_item(item, self.refs.get(item.category, 1.0) if item else 1.0)
         if self.viewer and self.viewer.isVisible():
             self.show_full()
@@ -854,8 +863,22 @@ class MainWindow(QMainWindow):
             return self.detail.set_images(*self.previews[item.path])
         self.detail.set_images(QPixmap.fromImage(item.thumb) if item.thumb else None, None, loading=True)
         self.token += 1
-        path = item.path if Path(item.path).exists() else self.store.placements().get(item.path, item.path)
-        self.pool.start(Preview(self.token, item.path, path, (item.analysis.focus_x, item.analysis.focus_y), self.ready))
+        self.pool.start(Preview(self.token, item.path, self.place(item), (item.analysis.focus_x, item.analysis.focus_y), self.ready))
+
+    def place(self, item: Item) -> str:
+        """Where the file is now: sorting may have moved it."""
+        return item.path if Path(item.path).exists() else self.store.placements().get(item.path, item.path)
+
+    def set_marks(self, clipping: bool, focus: bool) -> None:
+        self.settings.show_clipping, self.settings.show_focus = clipping, focus
+        self.store.save_settings(self.settings)
+        if self.viewer:
+            self.mark_viewer()
+
+    def mark_viewer(self) -> None:
+        self.viewer.clipping = self.settings.show_clipping
+        self.viewer.focus = self.detail.focus_points if self.settings.show_focus else ()
+        self.viewer.update()
 
     def preview_ready(self, token: int, path: str, preview, crop) -> None:
         pms = tuple(QPixmap.fromImage(x) if x is not None else None for x in (preview, crop))
@@ -874,7 +897,9 @@ class MainWindow(QMainWindow):
             keys = {getattr(Qt.Key, f"Key_{n}"): (lambda n=n: self.rate(n)) for n in range(1, 6)}
             keys.update({Qt.Key.Key_X: lambda: self.rate(UNSHARP), Qt.Key.Key_0: lambda: self.rate(None),
                          Qt.Key.Key_Space: self.accept, Qt.Key.Key_Right: lambda: self.step(1),
-                         Qt.Key.Key_Left: lambda: self.step(-1), "undo": self.undo})
+                         Qt.Key.Key_Left: lambda: self.step(-1), Qt.Key.Key_PageUp: lambda: self.step(-1),
+                         Qt.Key.Key_PageDown: lambda: self.step(1), "undo": self.undo,
+                         Qt.Key.Key_O: self.detail.clipping.click, Qt.Key.Key_P: self.detail.focus.click})
             self.viewer = Viewer(keys, self.full_closed)
         self.full_key = None
         self.viewer.setScreen(self.screen())
@@ -899,6 +924,7 @@ class MainWindow(QMainWindow):
         return "   ·   ".join(p for p in parts if p)
 
     def show_full(self) -> None:
+        self.mark_viewer()
         item = self.current()
         if item is None or item.failed:
             return self.viewer.set(None, "", new=True)
@@ -911,8 +937,7 @@ class MainWindow(QMainWindow):
         from .widgets import brighter
         self.viewer.set(brighter(quick, ev) if quick else None, self._caption(item), loading=True, new=True)
         self.full_token += 1
-        path = item.path if Path(item.path).exists() else self.store.placements().get(item.path, item.path)
-        self.pool.start(FullImage(self.full_token, key, path, ev, self.full_ready))
+        self.pool.start(FullImage(self.full_token, key, self.place(item), ev, self.full_ready))
 
     def full_loaded(self, token: int, key: str, img, _) -> None:
         if token != self.full_token or key != self.full_key or not self.viewer:
@@ -1014,7 +1039,7 @@ class MainWindow(QMainWindow):
             QApplication.quit()
         self._job(lambda p: updater.download(rel.url, p), downloaded, progress)
 
-    def closeEvent(self, e):  # noqa: N802
+    def closeEvent(self, e):
         if self.viewer:
             self.viewer.close()
         self.stop()

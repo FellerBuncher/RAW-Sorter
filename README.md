@@ -68,6 +68,15 @@ resolution. Zoom in and out with the mouse wheel (around the pointer, up to
 photo. Browse with the arrow keys and rate with
 1–5, X, 0 and Space as usual. Esc or a double-click brings you back.
 
+## Overexposure and focus points
+
+Two checkboxes under the preview, which also work full screen:
+
+- **Overexposure** (**O**): red where the photo is burnt out, blue where the
+  shadows are solid black. This looks at the picture the camera made; the RAW
+  file often still holds a little more.
+- **Focus points** (**P**): boxes where the camera focused (Canon RAW files).
+
 ## Dark photos: corrected without touching the RAW
 
 The app spots photos that are too dark (not night or concert shots, those are
@@ -134,7 +143,12 @@ decides, so a great shoot can get many five-star shots.
    | `Space` | agree with the suggestion (also learned) |
    | `0` | clear your rating |
    | `Ctrl+Z` | undo |
-   | `←` `→` | previous / next photo |
+   | `←` `→` or `PgUp` `PgDn` | previous / next photo |
+   | `O` / `P` | show overexposure / focus points |
+   | `F`, `F11` or `Enter` | full screen, there `Z` is 100% and `Esc` goes back |
+   | `Ctrl+O` / `Ctrl+,` | open a folder / settings |
+
+   RAW Developer uses the same keys for the same things.
 
    Wrong kind? Pick the right one in the *Kind of photo* box. Select several
    photos (Ctrl/Shift+click) to change them all at once.

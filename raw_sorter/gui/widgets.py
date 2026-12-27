@@ -27,15 +27,44 @@ def label(text: str, name: str = "", wrap: bool = False) -> QLabel:
     return w
 
 
+def pixels(pm: QPixmap) -> np.ndarray:
+    img = pm.toImage().convertToFormat(QImage.Format.Format_RGB888)
+    w, h, bpl = img.width(), img.height(), img.bytesPerLine()
+    return np.frombuffer(img.constBits(), np.uint8, img.sizeInBytes()).reshape(h, bpl)[:, :w * 3].reshape(h, w, 3).copy()
+
+
+def picture(rgb: np.ndarray) -> QPixmap:
+    h, w = rgb.shape[:2]
+    return QPixmap.fromImage(QImage(rgb.data, w, h, 3 * w, QImage.Format.Format_RGB888).copy())
+
+
+def clipped(pm: QPixmap | None) -> QPixmap | None:
+    """The picture with red where it is burnt out and blue where the shadows are solid black."""
+    if pm is None or pm.isNull():
+        return pm
+    import cv2                  # fast enough for a full-size photo
+    rgb = pixels(pm)
+    burnt, black = cv2.bitwise_not(cv2.inRange(rgb, (0, 0, 0), (253, 253, 253))), cv2.inRange(rgb, (0, 0, 0), (1, 1, 1))
+    cv2.copyTo(np.full_like(rgb, (255, 30, 40)), burnt, rgb)
+    cv2.copyTo(np.full_like(rgb, (30, 90, 255)), black, rgb)
+    return picture(rgb)
+
+
+def draw_focus(p: QPainter, r: QRectF, points) -> None:
+    """Boxes around the focus points of the photo shown in ``r``."""
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    for x, y, w, h in points:
+        box = QRectF(r.x() + (x - w / 2) * r.width(), r.y() + (y - h / 2) * r.height(), w * r.width(), h * r.height())
+        for colour, width in (("#000000", 3.5), ("#ff3b30", 1.8)):      # visible on any picture
+            p.setPen(QPen(QColor(colour), width))
+            p.drawRect(box)
+
+
 def brighter(pm: QPixmap | None, ev: float) -> QPixmap | None:
     """The picture ``ev`` stops brighter (preview of an exposure correction)."""
     if pm is None or pm.isNull() or not ev:
         return pm
-    img = pm.toImage().convertToFormat(QImage.Format.Format_RGB888)
-    w, h, bpl = img.width(), img.height(), img.bytesPerLine()
-    arr = np.frombuffer(img.constBits(), np.uint8, img.sizeInBytes()).reshape(h, bpl)[:, :w * 3].reshape(h, w, 3)
-    out = np.ascontiguousarray(brighten(arr, ev))
-    return QPixmap.fromImage(QImage(out.data, w, h, 3 * w, QImage.Format.Format_RGB888).copy())
+    return picture(np.ascontiguousarray(brighten(pixels(pm), ev)))
 
 
 def draw_stars(p: QPainter, rect: QRectF, filled: int, solid: bool, size: float) -> None:
@@ -82,18 +111,18 @@ class StarRating(QWidget):
     def _at(self, x: float) -> int:
         return max(1, min(5, int(x // (self.size_ * 1.25)) + 1))
 
-    def mouseMoveEvent(self, e):  # noqa: N802
+    def mouseMoveEvent(self, e):
         self.hover = self._at(e.position().x())
         self.update()
 
-    def leaveEvent(self, e):  # noqa: N802
+    def leaveEvent(self, e):
         self.hover = 0
         self.update()
 
-    def mousePressEvent(self, e):  # noqa: N802
+    def mousePressEvent(self, e):
         self.rated.emit(self._at(e.position().x()))
 
-    def paintEvent(self, e):  # noqa: N802
+    def paintEvent(self, e):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         draw_stars(p, QRectF(1, 0, self.width(), self.height()), self.hover or self.value,
@@ -110,7 +139,7 @@ class PhotoDelegate(QStyledItemDelegate):
     def set_width(self, w: int) -> None:
         self.width, self.cache = w, {}
 
-    def sizeHint(self, option, index) -> QSize:  # noqa: N802
+    def sizeHint(self, option, index) -> QSize:
         return QSize(self.width + 16, int(self.width * 2 / 3) + 58)
 
     def paint(self, p: QPainter, option, index) -> None:
@@ -189,7 +218,7 @@ class ImageLabel(QLabel):
 
     def __init__(self, min_h: int):
         super().__init__()
-        self.pm = None
+        self.pm, self.focus = None, ()
         self.setMinimumHeight(min_h)
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
@@ -202,10 +231,14 @@ class ImageLabel(QLabel):
             self.setText(text)
         self.resizeEvent(None)
 
-    def resizeEvent(self, e):  # noqa: N802
+    def resizeEvent(self, e):
         if self.pm is not None and not self.pm.isNull():
-            self.setPixmap(self.pm.scaled(self.size(), Qt.AspectRatioMode.KeepAspectRatio,
-                                          Qt.TransformationMode.SmoothTransformation))
+            shown = self.pm.scaled(self.size(), Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            if self.focus:
+                p = QPainter(shown)
+                draw_focus(p, QRectF(shown.rect()), self.focus)
+                p.end()
+            self.setPixmap(shown)
 
 
 class DetailPanel(QWidget):
@@ -216,6 +249,7 @@ class DetailPanel(QWidget):
     kind_changed = Signal(str)
     names_changed = Signal(str, list)   # PERSON | TYPE, names
     exposure_set = Signal(object)       # stops, "auto" (each its own suggestion) or None (take back)
+    marks_changed = Signal(bool, bool)  # show overexposure, show focus points
 
     def __init__(self):
         super().__init__()
@@ -224,6 +258,13 @@ class DetailPanel(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(16, 16, 16, 16)
         self.preview, self.crop = ImageLabel(200), ImageLabel(140)
+        self.clipping, self.focus = QCheckBox("Overexposure"), QCheckBox("Focus points")
+        self.clipping.setToolTip("Red: burnt out, blue: solid black, in the camera's own picture (O). "
+                                 "The RAW file often still holds a little more.")
+        for check in (self.clipping, self.focus):
+            check.toggled.connect(lambda _: self._render())
+            check.toggled.connect(lambda _: self.marks_changed.emit(self.clipping.isChecked(), self.focus.isChecked()))
+        self.focus_points = ()
         self.title, self.subtitle = label("No photo selected", "Title"), label("", "Subtitle")
         self.kind, self.kind_info = QComboBox(), label("", "Muted")
         for c in CATEGORIES:
@@ -281,7 +322,9 @@ class DetailPanel(QWidget):
             self.bars[key] = (label(key, "Muted"), bar, label(""))
         self.notes = label("", "Muted", wrap=True)
 
-        for w, stretch in ((self.preview, 3), (label("FOCUS CHECK · 100% CROP", "Section"), 0), (self.crop, 2),
+        lay.addWidget(self.preview, 3)
+        lay.addLayout(self._row(self.clipping, self.focus, None))
+        for w, stretch in ((label("FOCUS CHECK · 100% CROP", "Section"), 0), (self.crop, 2),
                            (self.title, 0), (self.subtitle, 0), (label("KIND OF PHOTO", "Section"), 0)):
             lay.addWidget(w, stretch)
         lay.addLayout(self._row(self.kind, self.kind_info, stretch_first=True))
@@ -422,8 +465,16 @@ class DetailPanel(QWidget):
     def _render(self) -> None:
         ev = self.ev.value() if self.show_fix.isChecked() else 0
         text = "Loading…" if getattr(self, "loading", False) else ""
-        self.preview.set(brighter(self.base[0], ev), text)
-        self.crop.set(brighter(self.base[1], ev), text)
+        mark = clipped if self.clipping.isChecked() else lambda pm: pm
+        self.preview.focus = self.focus_points if self.focus.isChecked() else ()
+        self.preview.set(mark(brighter(self.base[0], ev)), text)
+        self.crop.set(mark(brighter(self.base[1], ev)), text)
+
+    def set_focus_points(self, points) -> None:
+        self.focus_points = points
+        self.focus.setText("Focus points" if points else "Focus points: none")
+        self.focus.setToolTip("Where the camera focused (P)" if points else
+                              "This photo does not say where the camera focused; Canon RAW files usually do")
 
 
 class SettingsDialog(QDialog):
@@ -556,7 +607,7 @@ class Viewer(QWidget):
     """One photo full screen. Mouse wheel: zoom in / out around the pointer; drag: move around;
     click: 100% / whole photo. Double-click or Esc: back. The keys are those of the main window."""
 
-    HINT = "Wheel: zoom  ·  drag: move  ·  click: 100%  ·  ← →: browse  ·  1–5 X 0 Space: rate  ·  Esc: back"
+    HINT = "Wheel: zoom  ·  drag: move  ·  click / Z: 100%  ·  ← →: browse  ·  1–5 X 0 Space: rate  ·  O: overexposure  ·  P: focus  ·  Esc: back"
     BAR, MAX = 38, 4.0          # caption bar height; most zoom (400%)
 
     def __init__(self, keys: dict, on_close):
@@ -566,6 +617,8 @@ class Viewer(QWidget):
         self.keys, self.on_close = keys, on_close
         self.pm: QPixmap | None = None
         self.caption, self.loading = "", False
+        self.clipping, self.focus = False, ()   # mark burnt out parts; focus points to show
+        self._marked: tuple[int, QPixmap] | None = None
         self.s: float | None = None             # screen px per image px; None = whole photo
         self.off = QPointF(0, 0)                # top-left of the photo when zoomed
         self.press: QPointF | None = None
@@ -612,12 +665,13 @@ class Viewer(QWidget):
             self.off = self._rect().topLeft()       # clamped to the screen
         self.set(self.pm, self.caption, self.loading)
 
-    def paintEvent(self, e):  # noqa: N802
+    def paintEvent(self, e):
         p = QPainter(self)
         p.fillRect(self.rect(), QColor("#000"))
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         if self.pm and not self.pm.isNull():
-            p.drawPixmap(self._rect(), self.pm, QRectF(self.pm.rect()))
+            p.drawPixmap(self._rect(), self._shown(), QRectF(self.pm.rect()))
+            draw_focus(p, self._rect(), self.focus)
         bar = QRectF(0, self.height() - 38, self.width(), 38)
         p.fillRect(bar, QColor(0, 0, 0, 170))
         p.setPen(QColor(theme.TEXT))
@@ -625,6 +679,14 @@ class Viewer(QWidget):
                    self.caption + ("   · loading full size…" if self.loading else ""))
         p.setPen(QColor(theme.MUTED))
         p.drawText(bar.adjusted(16, 0, -16, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, self.HINT)
+
+    def _shown(self) -> QPixmap:
+        if not self.clipping:
+            self._marked = None
+            return self.pm
+        if self._marked is None or self._marked[0] != self.pm.cacheKey():
+            self._marked = self.pm.cacheKey(), clipped(self.pm)
+        return self._marked[1]
 
     def _toggle(self) -> None:
         if not self.pm or self.press is None:
@@ -635,10 +697,10 @@ class Viewer(QWidget):
         else:                                               # 100% around the spot you clicked
             self.zoom_at(self.press, 1 / self.devicePixelRatioF())
 
-    def mousePressEvent(self, e):  # noqa: N802
+    def mousePressEvent(self, e):
         self.press, self.dragged, self.last = e.position(), False, e.position()
 
-    def mouseMoveEvent(self, e):  # noqa: N802
+    def mouseMoveEvent(self, e):
         if self.press is None or not (e.buttons() & Qt.MouseButton.LeftButton) or not self.zoom:
             return
         d = e.position() - self.last
@@ -650,31 +712,34 @@ class Viewer(QWidget):
             self.setCursor(Qt.CursorShape.ClosedHandCursor)
             self.update()
 
-    def mouseReleaseEvent(self, e):  # noqa: N802
+    def mouseReleaseEvent(self, e):
         if self.zoom:
             self.setCursor(Qt.CursorShape.OpenHandCursor)
         if not self.dragged and e.button() == Qt.MouseButton.LeftButton:
             self.click.start()
 
-    def mouseDoubleClickEvent(self, e):  # noqa: N802
+    def mouseDoubleClickEvent(self, e):
         self.click.stop()
         self.close()
 
-    def wheelEvent(self, e):  # noqa: N802
+    def wheelEvent(self, e):
         if self.pm and (steps := e.angleDelta().y() / 120):
             self.zoom_at(e.position(), (self.s or self._fit()) * 1.25 ** steps)
 
-    def keyPressEvent(self, e):  # noqa: N802
+    def keyPressEvent(self, e):
         key = e.key()
-        if key in (Qt.Key.Key_Escape, Qt.Key.Key_F, Qt.Key.Key_Return, Qt.Key.Key_Enter):
+        if key in (Qt.Key.Key_Escape, Qt.Key.Key_F, Qt.Key.Key_F11, Qt.Key.Key_Return, Qt.Key.Key_Enter):
             return self.close()
         if key == Qt.Key.Key_Z and e.modifiers() & Qt.KeyboardModifier.ControlModifier:
             key = "undo"
+        elif key == Qt.Key.Key_Z:
+            self.press = QPointF(self.rect().center())
+            return self._toggle()
         if fn := self.keys.get(key):
             fn()
         else:
             super().keyPressEvent(e)
 
-    def closeEvent(self, e):  # noqa: N802
+    def closeEvent(self, e):
         self.on_close()
         super().closeEvent(e)

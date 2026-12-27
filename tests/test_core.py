@@ -324,3 +324,39 @@ def test_dark_photos_get_a_correction(tmp_path):
     assert not up_to_date(dest, (), 1.5)
     sync([(str(shots / "IMG_1.jpg"), 3, "airshow", [], 1.5)], out, res.placed)
     assert 'crs:Exposure2012="+1.50"' in dest.with_suffix(".xmp").read_text("utf-8") and up_to_date(dest, (), 1.5)
+
+
+def test_scene_without_the_ai_model(monkeypatch, tmp_path):
+    from PIL import Image
+
+    from raw_sorter import classify
+    monkeypatch.setattr(classify, "_session", None)
+    monkeypatch.setattr(classify, "MODEL_PATH", tmp_path / "missing.onnx")
+    found = classify.scene(Image.new("RGB", (300, 200), (90, 140, 200)), 0.1, 120.0)
+    assert found["category"] and found["embed"] == ""
+
+
+def canon_file(path, points, on, turn=1):
+    """The part of a CR2 that says where the camera focused."""
+    import struct
+    n = len(points)
+    bits = [sum(1 << (i % 16) for i in on if i // 16 == k) for k in range((n + 15) // 16)]
+    columns = [v for i in (2, 3, 0, 1) for v in (p[i] for p in points)]
+    af = struct.pack(f"<{8 + 4 * n + len(bits)}h", 0, 0, n, n, 5000, 4000, 5000, 4000, *columns, *bits)
+    table = lambda *tags: struct.pack("<H", len(tags)) + b"".join(struct.pack("<HHII", *t) for t in tags) + b"\0" * 4
+    path.write_bytes(b"II*\0" + struct.pack("<I", 8) + table((0x0112, 3, 1, turn), (0x8769, 4, 1, 38))
+                     + table((0x927C, 7, 1, 56)) + table((0x26, 3, len(af) // 2, 74)) + af)
+    return path
+
+
+def test_focus_points(tmp_path):
+    import pytest
+
+    from raw_sorter.focus import focus_points
+    points = [(0, 0, 200, 300), (1000, 800, 200, 300), (-500, 0, 200, 300)]
+    for turn, expected in ((1, [0.7, 0.3, 0.04, 0.075]), (3, [0.3, 0.7, 0.04, 0.075]),
+                           (6, [0.7, 0.7, 0.075, 0.04]), (8, [0.3, 0.3, 0.075, 0.04])):
+        file = canon_file(tmp_path / f"{turn}.cr2", points, [1], turn)
+        assert focus_points(str(file)) == (pytest.approx(expected),)
+    (tmp_path / "cut.cr2").write_bytes(file.read_bytes()[:70])
+    assert focus_points(str(tmp_path / "cut.cr2")) == () == focus_points(str(tmp_path / "missing.cr2"))

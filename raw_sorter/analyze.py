@@ -39,7 +39,6 @@ class Analysis:
     brightness: float = 0.0
     clipped_highlights: float = 0.0
     clipped_shadows: float = 0.0
-    saturation: float = 0.0
     cx: float = 0.5                 # subject centre (fractions of the frame)
     cy: float = 0.5
     edge_touch: float = 0.0         # 0..1, how much the subject runs into the frame edges
@@ -121,7 +120,6 @@ def analyze_image(img: Image.Image, path: str = "", classify: bool = True) -> An
                                      Image.Resampling.LANCZOS)
     plain = np.asarray(work.convert("L"), np.float32)
     gray = np.asarray(work.convert("L").filter(ImageFilter.GaussianBlur(0.7)), np.float32)
-    sat = np.asarray(work.convert("HSV"), np.float32)[..., 1] / 255
     lap_var = _blocks(_lap(gray), TILE).var(axis=(2, 3))
     act = _blocks(gray, TILE).std(axis=(2, 3))
     lum = _blocks(gray, TILE).mean(axis=(2, 3))
@@ -147,7 +145,7 @@ def analyze_image(img: Image.Image, path: str = "", classify: bool = True) -> An
         acutance=float(np.mean(np.sqrt(lap_var[mask].ravel()[top]) / (act[mask].ravel()[top] + 1))),
         noise=float(np.sqrt(np.median(lap_var[~mask]))) if (~mask).any() else 0.0,
         subject_fraction=float(mask.mean()), subject_brightness=float(lum[mask].mean()),
-        brightness=float(plain.mean()), saturation=float(_blocks(sat, TILE).mean(axis=(2, 3))[mask].mean()),
+        brightness=float(plain.mean()),
         clipped_highlights=float(np.mean(plain >= 250)), clipped_shadows=float(np.mean(plain <= 5)),
         cx=float(np.average(xs + 0.5, weights=w)) / tx, cy=float(np.average(ys + 0.5, weights=w)) / ty,
         edge_touch=float(sum(min(1.0, 4 * s) for s in sides) / 4),
@@ -190,7 +188,7 @@ def analyze_file(path: str | Path, want_thumb: bool = True) -> tuple[Analysis, b
     try:
         img = load_preview(Path(path), EDGE)
         return analyze_image(img, str(path)), thumbnail(img) if want_thumb else None
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return Analysis(path=str(path), error=str(exc)), None
 
 

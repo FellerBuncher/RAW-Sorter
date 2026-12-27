@@ -67,6 +67,8 @@ class Settings:
     check_updates: bool = True      # look for a newer release on GitHub at start
     watch_folder: str = ""          # hands-free inbox: new photos here are sorted automatically
     hands_free: bool = False        # watch it once the taste is learned; you only review
+    show_clipping: bool = False     # mark burnt out and solid black parts in the preview
+    show_focus: bool = False        # ... and where the camera focused
 
     def to_dict(self) -> dict:
         return asdict(self)

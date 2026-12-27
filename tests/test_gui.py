@@ -7,10 +7,10 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6")
 
-from PySide6.QtCore import QEventLoop, Qt, QTimer  # noqa: E402
-from PySide6.QtWidgets import QApplication  # noqa: E402
+from PySide6.QtCore import QEventLoop, Qt, QTimer
+from PySide6.QtWidgets import QApplication
 
-from raw_sorter.scoring import UNSHARP  # noqa: E402
+from raw_sorter.scoring import UNSHARP
 
 
 def pump(ms):
@@ -97,7 +97,7 @@ def test_hands_free(monkeypatch, tmp_path, photo_factory):
     win.taste = TasteModel()
     assert win.hands_free_ready()
     win.start_hands_free()
-    idle = lambda: win.worker is None and win.sorter is None and not win.sort_timer.isActive()  # noqa: E731
+    idle = lambda: win.worker is None and win.sorter is None and not win.sort_timer.isActive()
     wait(idle)
     assert win.proxy.rating == REVIEW and win.watching
     for i in range(4, 7):                                                # a new card arrives
@@ -127,7 +127,7 @@ def test_multi_select_and_names(tmp_path, photo_factory):
     win.jpeg.setChecked(True)
     win.show()
     win.open_folder(shots)
-    idle = lambda: win.worker is None and win.sorter is None  # noqa: E731
+    idle = lambda: win.worker is None and win.sorter is None
     wait(idle)
     win.proxy.set(order=0)
 
@@ -178,7 +178,7 @@ def test_suggest_only_until_you_sort(monkeypatch, tmp_path, photo_factory):
     win.jpeg.setChecked(True)
     win.show()
     win.open_folder(shots)
-    idle = lambda: win.worker is None and win.sorter is None  # noqa: E731
+    idle = lambda: win.worker is None and win.sorter is None
     wait(idle)
     pump(1700)                                                           # corrections / timers: still nothing moves
     assert not (shots / "Sorted").exists()
@@ -223,7 +223,7 @@ def test_correct_dark_photos(monkeypatch, tmp_path, photo_factory):
     win.jpeg.setChecked(True)
     win.show()
     win.open_folder(shots)
-    idle = lambda: win.worker is None and win.sorter is None  # noqa: E731
+    idle = lambda: win.worker is None and win.sorter is None
     wait(idle)
     assert win.rating_items[DARK].data(Qt.ItemDataRole.UserRole + 2) == 3   # "Too dark (3)"
     win.rating_list.setCurrentItem(win.rating_items[DARK])
@@ -284,6 +284,16 @@ def test_full_screen(tmp_path, photo_factory):
     assert v.s > before                                     # wheel up: zoom in
     wheel(-30)
     assert not v.zoom                                       # all the way out: whole photo again
+    from PySide6.QtTest import QTest
+    QTest.keyClick(v, Qt.Key.Key_Z)
+    assert v.zoom
+    QTest.keyClick(v, Qt.Key.Key_Z)
+    assert not v.zoom
+    QTest.keyClick(v, Qt.Key.Key_PageDown)
+    assert "IMG_0001.jpg" in v.caption
+    QTest.keyClick(v, Qt.Key.Key_PageUp)
+    assert "IMG_0000.jpg" in v.caption
+    wait(lambda: win.full_pm is not None)
     wheel(2)
     left = v._rect().x()
     v.press = v.last = QPointF(300, 300)
@@ -292,6 +302,57 @@ def test_full_screen(tmp_path, photo_factory):
     assert v._rect().x() < left                             # dragged to the left
     v.close()
     assert not v.isVisible()
+    win.close()
+
+
+def test_overexposure_and_focus_points(tmp_path, photo_factory, monkeypatch):
+    from raw_sorter.gui import app as gui
+    from raw_sorter.store import Store
+
+    shots = tmp_path / "show"
+    shots.mkdir()
+    photo = photo_factory(1)
+    photo.paste((255, 255, 255), (0, 0, 600, 1200))         # the left third is burnt out
+    photo.save(shots / "IMG_0000.jpg")
+    monkeypatch.setattr(gui, "focus_points", lambda path: ((0.75, 0.25, 0.1, 0.1),))
+    app = QApplication.instance() or QApplication([])
+    win = gui.MainWindow()
+    win.jpeg.setChecked(True)
+    win.show()
+    win.open_folder(shots)
+    wait(lambda: win.worker is None and win.sorter is None)
+    win.select(0)
+    wait(lambda: win.previews)
+    d = win.detail
+
+    def red(image, x, y):
+        """Red within a few pixels of this spot of the photo?"""
+        colours = [image.pixelColor(round(x) + i, round(y)) for i in range(-4, 5)]
+        return any(c.red() > 200 and c.green() < 90 and c.blue() < 90 for c in colours)
+
+    def preview(x, y):
+        image = d.preview.pixmap().toImage()
+        return red(image, x * image.width(), y * image.height())
+    assert not preview(0.1, 0.5) and not preview(0.7, 0.25)
+    d.clipping.click()
+    assert preview(0.1, 0.5) and not preview(0.7, 0.25)
+    d.focus.click()
+    assert preview(0.7, 0.25)                               # the left side of the box
+    saved = Store().load_settings()
+    assert saved.show_clipping and saved.show_focus
+
+    win.full_screen()
+    v = win.viewer
+    wait(lambda: win.full_pm is not None)
+
+    def full(x, y):
+        r = v._rect()
+        return red(v.grab().toImage(), r.x() + x * r.width(), r.y() + y * r.height())
+    assert full(0.1, 0.5) and full(0.7, 0.25)
+    v.keys[Qt.Key.Key_O]()
+    v.keys[Qt.Key.Key_P]()
+    assert not full(0.1, 0.5) and not full(0.7, 0.25)
+    v.close()
     win.close()
 
 

@@ -85,8 +85,8 @@ def imagenet(img: Image.Image, box=None) -> tuple[np.ndarray | None, np.ndarray 
             opts = ort.SessionOptions()
             opts.intra_op_num_threads = opts.inter_op_num_threads = 1  # we parallelise per photo
             _session = ort.InferenceSession(str(MODEL_PATH), opts, providers=["CPUExecutionProvider"])
-    except Exception:  # noqa: BLE001 - no onnxruntime / model: rules only
-        return None
+    except Exception:       # no onnxruntime / model: rules only
+        return None, None
     rgb = img.convert("RGB")
     s = min(rgb.size)
     crop = rgb.crop(((rgb.width - s) // 2, (rgb.height - s) // 2, (rgb.width + s) // 2, (rgb.height + s) // 2))
@@ -97,10 +97,6 @@ def imagenet(img: Image.Image, box=None) -> tuple[np.ndarray | None, np.ndarray 
     logits = out[0][:2]
     p = np.exp(logits - logits.max(axis=1, keepdims=True))
     return (p / p.sum(axis=1, keepdims=True)).mean(axis=0), (out[1][2] if len(out) > 1 else None)
-
-
-def imagenet_probs(img: Image.Image) -> np.ndarray | None:
-    return imagenet(img)[0]
 
 
 def faces_and_prints(img: Image.Image) -> tuple[list, list]:
@@ -118,7 +114,7 @@ def faces_and_prints(img: Image.Image) -> tuple[list, list]:
             _sface = cv2.FaceRecognizerSF.create(str(FACE_REC), "")
         _yunet.setInputSize((w, h))
         rows = _yunet.detect(bgr)[1]
-    except Exception:  # noqa: BLE001
+    except Exception:
         return detect_faces(img), []
     rows = [] if rows is None else sorted((r for r in rows if min(r[2], r[3]) >= max(20, 0.03 * min(w, h))),
                                           key=lambda r: -r[2] * r[3])[:12]
@@ -128,7 +124,7 @@ def faces_and_prints(img: Image.Image) -> tuple[list, list]:
     for r in rows[:6]:
         try:
             prints.append(pack(_sface.feature(_sface.alignCrop(bgr, r))))
-        except Exception:  # noqa: BLE001
+        except Exception:
             break
     return faces, prints
 
@@ -140,7 +136,7 @@ def detect_faces(img: Image.Image) -> list[tuple[float, float, float, float]]:
         import cv2
         if _faces is None:
             _faces = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
-    except Exception:  # noqa: BLE001
+    except Exception:
         return []
     g = img.convert("L")
     g.thumbnail((800, 800))

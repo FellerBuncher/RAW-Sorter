@@ -178,7 +178,7 @@ def sync(items: Sequence[tuple], output: Path | None, placed: dict | None = None
                 if record:
                     record(path, str(dest))
             res.changed += 1
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             res.errors.append(f"{src.name}: {exc}")
         if progress:
             progress(n, len(items))

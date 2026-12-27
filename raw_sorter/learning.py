@@ -113,10 +113,6 @@ class TasteModel:
     def predict_unsharp(self, x: Sequence[float]) -> float:
         return sigmoid(self.reject(x))
 
-    def describe(self) -> str:
-        return (f"Learned from {self.n_labels} ratings ({round(100 * max(self.star_weight_for(), self.reject_weight))}% own taste)"
-                if self.n_labels else "Not trained yet: rate some photos to teach it your taste")
-
     @classmethod
     def train(cls, rows: Iterable[tuple]) -> "TasteModel":
         rows = [(f, int(r), k or "other") for f, r, k in rows if f and len(f) == N_TASTE]
@@ -148,7 +144,7 @@ class TasteModel:
         d = _load(path)
         if d is None:
             return None
-        lin = lambda v: Linear.from_list(v) if v else None  # noqa: E731
+        lin = lambda v: Linear.from_list(v) if v else None
         return cls(lin(d["star"]), lin(d["reject"]), d["n_stars"], d["n_labels"],
                    {k: lin(v) for k, v in d["per_kind"].items()}, d["n_kind"])
 

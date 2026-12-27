@@ -9,6 +9,14 @@ python -m PyInstaller --noconfirm --clean --windowed --name RAWSorter --icon pac
     --collect-all rawpy --collect-data cv2 --add-data "raw_sorter/models:raw_sorter/models" packaging/launcher.py
 if ($LASTEXITCODE) { throw "PyInstaller failed" }
 
+# Parts of the libraries that the app never uses: video, the C version of ONNX Runtime (the Python one is complete),
+# software OpenGL, translations of Qt, AVIF.
+$inside = "dist\RAWSorter\_internal"
+foreach ($part in "cv2\opencv_videoio_ffmpeg*.dll", "onnxruntime\capi\onnxruntime.dll", "PySide6\opengl32sw.dll",
+        "PySide6\translations", "PIL\_avif*.pyd") {
+    Remove-Item -Recurse -Force -ErrorAction Ignore "$inside\$part"
+}
+
 $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
 if (-not (Test-Path $iscc)) {
     if (-not (Get-Command choco -ErrorAction SilentlyContinue)) { throw "Inno Setup 6 is needed: https://jrsoftware.org/isdl.php" }
