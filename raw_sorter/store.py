@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS labels (path TEXT PRIMARY KEY, rating INTEGER, featur
                                    version INTEGER, kind TEXT, updated REAL);
 CREATE TABLE IF NOT EXISTS kinds (path TEXT PRIMARY KEY, kind TEXT, features TEXT, explicit INTEGER, updated REAL);
 CREATE TABLE IF NOT EXISTS placements (path TEXT PRIMARY KEY, dest TEXT);
+CREATE TABLE IF NOT EXISTS trail (path TEXT, dest TEXT, PRIMARY KEY (path, dest));
 CREATE TABLE IF NOT EXISTS edits (path TEXT PRIMARY KEY, exposure REAL, updated REAL);
 CREATE TABLE IF NOT EXISTS names (path TEXT, name TEXT, type TEXT, vec TEXT, kind TEXT, updated REAL,
                                   PRIMARY KEY (path, name, type));
@@ -179,7 +180,8 @@ class Store:
         return dict(self.q("SELECT path, dest FROM placements"))
 
     def save_placements(self, placed: dict[str, str]) -> None:
-        for path, dest in placed.items():
+        for path, dest in placed.items():        # `trail`: earlier places, so RAW Developer finds its edits again
+            self.q("INSERT OR IGNORE INTO trail SELECT path, dest FROM placements WHERE path = ? AND dest <> ?", path, str(dest))
             self.q("INSERT OR REPLACE INTO placements VALUES (?, ?)", path, dest)
         self._rev = None
 

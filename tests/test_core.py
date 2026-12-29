@@ -349,31 +349,6 @@ def canon_file(path, points, on, turn=1):
     return path
 
 
-def nikon_file(path, version, place, turn=1, live=1):
-    """The part of a NEF that says where the camera focused."""
-    import struct
-    af = bytearray(version + bytes(100))
-    af[7] = live
-    struct.pack_into("<6H", af, place, 6000, 4000, 4500, 1000, 300, 400)
-    table = lambda *tags: struct.pack("<H", len(tags)) + b"".join(struct.pack("<HHII", *t) for t in tags) + b"\0" * 4
-    note = b"Nikon\0\x02\x10\0\0" + b"II*\0" + struct.pack("<I", 8) + table((0xB7, 7, len(af), 26)) + af
-    path.write_bytes(b"II*\0" + struct.pack("<I", 8) + table((0x0112, 3, 1, turn), (0x8769, 4, 1, 38))
-                     + table((0x927C, 7, len(note), 56)) + note)
-    return path
-
-
-def test_focus_area_of_nikon(tmp_path):
-    import pytest
-
-    from raw_sorter.focus import focus_points
-    for version, place in ((b"0300", 0x2A), (b"0400", 0x3E)):
-        file = nikon_file(tmp_path / f"{version.decode()}.nef", version, place)
-        assert focus_points(str(file)) == (pytest.approx([0.75, 0.25, 0.05, 0.1]),)
-    assert focus_points(str(nikon_file(tmp_path / "b.nef", b"0300", 0x2A, 6))) == (pytest.approx([0.75, 0.75, 0.1, 0.05]),)
-    assert focus_points(str(nikon_file(tmp_path / "slr.nef", b"0300", 0x2A, 1, 0))) == ()
-    assert focus_points(str(nikon_file(tmp_path / "old.nef", b"0100", 0x2A))) == ()
-
-
 def test_focus_points(tmp_path):
     import pytest
 
@@ -385,3 +360,122 @@ def test_focus_points(tmp_path):
         assert focus_points(str(file)) == (pytest.approx(expected),)
     (tmp_path / "cut.cr2").write_bytes(file.read_bytes()[:70])
     assert focus_points(str(tmp_path / "cut.cr2")) == () == focus_points(str(tmp_path / "missing.cr2"))
+
+
+def shot_with_exif(path, when="2026:06:27 10:04:15", subsec="", model="Canon EOS 7D Mark II", seed=0, kind="jpeg"):
+    """A photo with camera EXIF; kind 'tiff' / 'cr3' imitate how CR2 (TIFF) and CR3 (CMT boxes) store it."""
+    from conftest import make_airshow_photo
+    e = Image.Exif()
+    e[0x010F], e[0x0110] = model.split()[0], model
+    e.get_ifd(0x8769)[0x9003] = when
+    if subsec:
+        e.get_ifd(0x8769)[0x9291] = subsec
+    img = make_airshow_photo(seed, size=(300, 200))
+    if kind == "cr3":
+        tiff = e.tobytes()[6:]
+        Path(path).write_bytes(b"\0\0\0\x18ftypcrx " + bytes(40) + b"\0\0\0\x50CMT1" + tiff + bytes(16))
+    else:
+        img.save(path, "TIFF" if kind == "tiff" else "JPEG", exif=e.tobytes())
+    return Path(path)
+
+
+def test_exif_and_names(tmp_path):
+    from raw_sorter import exif
+    for kind in ("jpeg", "tiff", "cr3"):
+        shot = exif.read(shot_with_exif(tmp_path / f"x_{kind}.cr2", kind=kind))
+        assert shot and shot.when == "2026-06-27 10:04:15" and shot.model == "EOS 7D Mark II" and shot.make == "Canon"
+    assert exif.model_name("NIKON CORPORATION", "NIKON D850") == "D850"
+    assert exif.example(exif.DEFAULT) == "2026-06-27_10-04-15_00_EOS 7D Mark II.CR2"
+    assert exif.example("{year}{month}{day}_{nr}") == "20260627_00.CR2"
+    assert exif.example("{date} {original}") == "2026-06-27 IMG_1234.CR2"
+    assert exif.example("a:b {bogus}{nr}") == "a-b 00.CR2"              # never a forbidden character
+    (tmp_path / "plain.jpg").write_bytes(b"\xff\xd8 no exif")
+    assert exif.read(tmp_path / "plain.jpg") is None
+
+
+def test_rename_while_sorting(tmp_path):
+    from raw_sorter.organizer import rename
+    shots, out = tmp_path / "card", tmp_path / "Sorted"
+    shots.mkdir()
+    # a burst of three in one second, shot in this order (the camera's file numbers wrapped around)
+    for name, sub in (("IMG_9999.JPG", "10"), ("IMG_0001.JPG", "40"), ("IMG_0002.JPG", "70")):
+        shot_with_exif(shots / name, subsec=sub)
+    shot_with_exif(shots / "IMG_0003.JPG", when="2026:06:27 10:04:16")
+    (shots / "IMG_0001.xmp").write_text("<x/>", "utf-8")
+    (shots / "scan.jpg").write_bytes((shots / "IMG_0003.JPG").read_bytes()[:2] + b"no exif")   # no date: keeps name
+    items = [(str(p), 4, "airshow") for p in sorted(shots.iterdir()) if p.suffix != ".xmp"]
+    res = sync(items, out, rename="{date}_{time}_{nr}_{camera}", write_xmp=False)
+    names = {Path(k).name: Path(v).name for k, v in res.placed.items()}
+    assert names["IMG_9999.JPG"] == "2026-06-27_10-04-15_00_EOS 7D Mark II.JPG"
+    assert names["IMG_0001.JPG"] == "2026-06-27_10-04-15_01_EOS 7D Mark II.JPG"
+    assert names["IMG_0002.JPG"] == "2026-06-27_10-04-15_02_EOS 7D Mark II.JPG"
+    assert names["IMG_0003.JPG"] == "2026-06-27_10-04-16_00_EOS 7D Mark II.JPG"      # next second: 00 again
+    assert names["scan.jpg"] == "scan.jpg"
+    assert (out / "Airshow & aviation" / "4 stars" / "2026-06-27_10-04-15_01_EOS 7D Mark II.xmp").exists()
+    # sorting again changes nothing; a new card with a shot from the same second does not overwrite
+    again = sync(items, out, res.placed, rename="{date}_{time}_{nr}_{camera}", write_xmp=False)
+    assert again.changed == 0
+    other = tmp_path / "card2"
+    other.mkdir()
+    shot_with_exif(other / "IMG_5000.JPG", seed=5)
+    more = sync([(str(other / "IMG_5000.JPG"), 4, "airshow")], out, rename="{date}_{time}_{nr}_{camera}", write_xmp=False)
+    assert Path(next(iter(more.placed.values()))).name == "2026-06-27_10-04-15_03_EOS 7D Mark II.JPG"
+    # a different format later: renamed in place, numbers from 00 again
+    files = {k: Path(v) for k, v in res.placed.items() if "scan" not in k}
+    done, errors = rename(files, "{year}{month}{day}_{nr}", {k: Path(k).stem for k in files})
+    assert not errors and sorted(f.name for f in done.values()) == [f"20260627_0{i}.JPG" for i in range(4)]
+
+
+def nikon_file(path, version=b"0400", af=(8256, 5504, 6192, 1376, 400, 600), turn=1, contrast=1, jpeg=b""):
+    """The parts of a NEF that matter here: IFD0 (orientation, a JPEG preview), the Exif IFD and a Nikon maker
+    note (its own big-endian TIFF) with AFInfo2."""
+    import struct
+    at = {b"0100": 0x10, b"0101": 0x10, b"0300": 0x2A, b"0400": 0x3E}[version]
+    info = bytearray(at + 16)
+    info[:4], info[4] = version, contrast
+    struct.pack_into(">6H", info, at, *af)
+    ifd = lambda o, *tags: struct.pack(o + "H", len(tags)) + b"".join(struct.pack(o + "HHII", *t) for t in tags) + bytes(4)
+    note_ifd = ifd(">", (0xB7, 7, len(info), 8 + 18))
+    note = b"Nikon\0\x02\x10\0\0" + b"MM\0*" + struct.pack(">I", 8) + note_ifd + bytes(info)
+    # little-endian outer file: header 8, IFD0 (4 tags) at 8, Exif IFD after it, then the maker note, then the JPEG
+    ifd0_len, exif_len = 2 + 12 * 4 + 4, 2 + 12 + 4
+    exif_at = 8 + ifd0_len
+    note_at = exif_at + exif_len
+    jpeg_at = note_at + len(note)
+    head = b"II*\0" + struct.pack("<I", 8)
+    if0 = ifd("<", (0x0112, 3, 1, turn), (0x0201, 4, 1, jpeg_at), (0x0202, 4, 1, len(jpeg)), (0x8769, 4, 1, exif_at))
+    path.write_bytes(head + if0 + ifd("<", (0x927C, 7, len(note), note_at)) + note + jpeg)
+    return path
+
+
+def test_nikon(tmp_path):
+    import io
+
+    import pytest
+
+    from raw_sorter import exif
+    from raw_sorter.focus import focus_points
+    from raw_sorter.loader import load_preview
+    # Z 8 / Z 9 (AFInfo2 0400), Z 6 / Z 7 (0300), DSLR live view (0100); the focus area at 75% across, 25% down
+    for v in (b"0400", b"0300", b"0100"):
+        assert focus_points(str(nikon_file(tmp_path / f"{v.decode()}.nef", v))) == (
+            pytest.approx((0.75, 0.25, 400 / 8256, 600 / 5504)),)
+    x, y, _, _ = focus_points(str(nikon_file(tmp_path / "upright.nef", turn=6)))[0]
+    assert (x, y) == (pytest.approx(0.75), pytest.approx(0.75))
+    assert focus_points(str(nikon_file(tmp_path / "viewfinder.nef", b"0100", contrast=0))) == ()   # DSLR viewfinder
+    assert focus_points(str(nikon_file(tmp_path / "junk.nef", af=(0, 0, 0, 0, 0, 0)))) == ()
+    # a NEF the RAW library cannot read (e.g. High Efficiency): the embedded full-size JPEG is used
+    buf = io.BytesIO()
+    Image.new("RGB", (1200, 800), (200, 30, 30)).save(buf, "JPEG")
+    img = load_preview(nikon_file(tmp_path / "he.nef", jpeg=buf.getvalue()))
+    assert img.size == (1200, 800) and img.getpixel((600, 400))[0] > 150
+    assert exif.model_name("NIKON CORPORATION", "NIKON Z 8") == "Z 8"
+
+
+def test_remembers_every_place(tmp_path):
+    """RAW Developer finds the edits of a renamed photo with this."""
+    store = Store(tmp_path / "home")
+    for dest in ("a.cr2", "b.cr2", "b.cr2", "c.cr2"):
+        store.save_placements({"IMG_1.CR2": dest})
+    assert store.placements() == {"IMG_1.CR2": "c.cr2"}
+    assert [d for _, d in store.q("SELECT path, dest FROM trail ORDER BY rowid")] == ["a.cr2", "b.cr2"]

@@ -6,6 +6,7 @@ full size; decoding it is 10-50x faster than developing the RAW data.
 from __future__ import annotations
 
 import io
+import struct
 from pathlib import Path
 
 from PIL import Image, ImageOps
@@ -30,9 +31,50 @@ def _open(src, edge: int) -> Image.Image:
     return ImageOps.exif_transpose(img).convert("RGB")
 
 
+def _embedded(path: Path, edge: int) -> Image.Image:
+    """The largest JPEG preview stored in a TIFF-based RAW file (NEF, CR2, ARW, DNG, ...), read without the
+    RAW library: for cameras newer than it, like Nikon's High Efficiency NEF."""
+    with open(path, "rb") as f:
+        data = f.read(1 << 20)
+        order = {b"II": "<", b"MM": ">"}.get(data[:2])
+        if order is None:
+            raise ValueError("not a TIFF-based RAW file")
+        u16 = lambda at: struct.unpack_from(order + "H", data, at)[0]   # noqa: E731
+        u32 = lambda at: struct.unpack_from(order + "I", data, at)[0]   # noqa: E731
+        found, todo, seen = [], [u32(4)], set()
+        while todo and len(seen) < 32:
+            at = todo.pop()
+            if at in seen or not 8 <= at < len(data) - 2:
+                continue
+            seen.add(at)
+            tags = {}
+            for i in range(min(u16(at), 300)):
+                p = at + 2 + 12 * i
+                if p + 12 > len(data):
+                    break
+                tag, typ, count = u16(p), u16(p + 2), u32(p + 4)
+                tags[tag] = u32(p + 8) if typ == 4 or count > 1 else (u16(p + 8) if typ == 3 else u32(p + 8))
+                if tag == 0x014A:                     # SubIFDs: where the full-size preview usually is
+                    todo += [u32(p + 8)] if count == 1 else [u32(u32(p + 8) + 4 * k) for k in range(min(count, 8))]
+            if 0x0201 in tags and 0x0202 in tags:
+                found.append((tags[0x0202], tags[0x0201]))
+            if at + 6 + 12 * u16(at) <= len(data) and (nxt := u32(at + 2 + 12 * u16(at))):
+                todo.append(nxt)                     # the next directory (IFD1: a smaller preview)
+        for size, start in sorted(found, reverse=True):
+            f.seek(start)
+            jpeg = f.read(size)
+            if jpeg[:2] == b"\xff\xd8":
+                return _open(io.BytesIO(jpeg), edge)
+    raise ValueError("no preview in the file")
+
+
 def _raw(path: Path, edge: int) -> Image.Image:
     import rawpy
-    with rawpy.imread(str(path)) as raw:
+    try:
+        raw = rawpy.imread(str(path))
+    except Exception:  # noqa: BLE001  (a camera the RAW library does not know yet)
+        return _embedded(path, edge)
+    with raw:
         try:
             thumb = raw.extract_thumb()
         except (rawpy.LibRawNoThumbnailError, rawpy.LibRawUnsupportedThumbnailError):
@@ -42,7 +84,10 @@ def _raw(path: Path, edge: int) -> Image.Image:
                    else Image.fromarray(thumb.data).convert("RGB"))
             if max(img.size) >= 1000:
                 return img
-        return Image.fromarray(raw.postprocess(half_size=True, use_camera_wb=True, output_bps=8))
+        try:
+            return Image.fromarray(raw.postprocess(half_size=True, use_camera_wb=True, output_bps=8))
+        except Exception:  # noqa: BLE001  (known camera, but its RAW data cannot be decoded, e.g. HE NEF)
+            return _embedded(path, edge)
 
 
 def load_preview(path: Path, edge: int = 1600) -> Image.Image:

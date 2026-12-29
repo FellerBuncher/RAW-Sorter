@@ -30,6 +30,11 @@ def parse(argv):
     g.add_argument("--move", action="store_true", help="move instead of copy")
     g.add_argument("--xmp-only", action="store_true", help="only write ratings to XMP sidecars")
     p.add_argument("--no-xmp", action="store_true", help="do not write XMP sidecars")
+    p.add_argument("--keep-names", action="store_true", help="keep the file names")
+    p.add_argument("--name-pattern", metavar="P", default="",
+                   help="rename to this pattern, e.g. '{date}_{time}_{nr}_{camera}' (2026-06-27_10-04-15_00_EOS 7D "
+                        "Mark II.CR2); parts: {date} {time} {nr} {camera} {make} {original} {year} {month} {day} "
+                        "{hour} {minute} {second}. Default: as set in the app"),
     p.add_argument("--no-categories", action="store_true", help="only star folders, no kind folders")
     p.add_argument("--only", nargs="+", choices=CATEGORIES, metavar="KIND", help=f"only these kinds: {', '.join(CATEGORIES)}")
     p.add_argument("--dry-run", action="store_true", help="only analyse and write report.csv")
@@ -133,7 +138,9 @@ def run(args) -> int:
     action = "xmp" if args.xmp_only else "move" if args.move else "copy"
     res = sync(items, out, store.placements(), action, not args.no_xmp,
                not args.no_categories and s.group_by_category,
-               record=lambda p, d: store.save_placements({p: d}))
+               record=lambda p, d: store.save_placements({p: d}),
+               rename="" if args.keep_names or not (s.rename or args.name_pattern) else args.name_pattern or s.rename_pattern,
+               originals={i[0]: Path(store.aliases(i[0])[-1]).stem for i in items})
     store.save_placements(res.placed)
     print(f"{res.changed} photos sorted" + (f" into {out}" if action != "xmp" else " (XMP written)"))
     for e in res.errors:

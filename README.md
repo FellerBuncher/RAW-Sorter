@@ -65,6 +65,23 @@ person or type, and the names go into the XMP keywords, so Lightroom finds
 them too. All recognition runs on your PC (YuNet and SFace from OpenCV for
 faces); nothing leaves it.
 
+## File names from date, time and camera
+
+Sorted photos are named after when they were taken, from their EXIF:
+`2026-06-27_10-04-15_00_EOS 7D Mark II.CR2` (Windows does not allow `:` in file
+names, so the time uses `-`). The number keeps photos from the same second
+apart, 00, 01, … in the order they were shot, always as low as possible; a
+camera shooting 10 frames a second uses 00–09. Photos without a date keep their
+name, and nothing is ever overwritten. XMP sidecars and RAW+JPEG partners are
+renamed along, and RAW Developer still finds the edits you made there.
+
+In **Preferences → File names** you pick another format or build your own by
+clicking parts (Date, Time, Nr, Camera, Make, Original name, Year … Second); an
+example shows the result as you go. Untick **Rename automatically when sorting**
+to rename only when you ask: a **Rename files** button then appears in the main
+window (selected photos, or all in view). Command line: `--name-pattern` and
+`--keep-names`.
+
 ## Full screen
 
 Double-click a photo (or press **F** / **Enter**) to see it full screen at full
@@ -73,6 +90,14 @@ resolution. Zoom in and out with the mouse wheel (around the pointer, up to
 photo. Browse with the arrow keys and rate with
 1–5, X, 0 and Space as usual. Esc or a double-click brings you back.
 
+## Nikon
+
+NEF and NRW files are read like any other RAW file: rated, sorted and renamed
+(`NIKON Z 8` becomes `Z 8` in the file name), with focus points as described
+below. Nikon files that the built-in RAW library does not know yet, such as
+the High Efficiency NEF of the Z 8 and Z 9, are shown from the full-size JPEG
+preview stored in the file.
+
 ## Overexposure and focus points
 
 Two checkboxes under the preview, which also work full screen:
@@ -80,7 +105,9 @@ Two checkboxes under the preview, which also work full screen:
 - **Overexposure** (**O**): red where the photo is burnt out, blue where the
   shadows are solid black. This looks at the picture the camera made; the RAW
   file often still holds a little more.
-- **Focus points** (**P**): boxes where the camera focused (Canon RAW files, and Nikon mirrorless or live view).
+- **Focus points** (**P**): boxes where the camera focused. Canon RAW files: every point used;
+  Nikon: the focus area of mirrorless Z cameras and of live view shots (a DSLR's viewfinder
+  does not record where its point sits).
 
 ## Dark photos: corrected without touching the RAW
 

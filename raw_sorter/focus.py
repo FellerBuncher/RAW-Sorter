@@ -1,15 +1,16 @@
-"""Where the camera focused, read from the maker note of Canon and Nikon RAW files."""
+"""Where the camera focused, read from the maker note of Canon and Nikon RAW files.
+
+Canon: every focus point and which ones were used. Nikon: the focus area of mirrorless (Z) cameras and of
+live view shots (AFInfo2); a DSLR's viewfinder only records a point number whose layout differs per model.
+"""
 from __future__ import annotations
 
 import struct
 from functools import lru_cache
 
 
-Point = tuple[float, float, float, float]
-
-
-def _read(path: str) -> tuple[list[Point], int]:
-    """The focus points as the sensor saw them, and how the camera was held (EXIF orientation)."""
+def _canon(path: str) -> tuple[tuple[int, ...], int]:
+    """Canon's own block about the autofocus as 16-bit numbers, and how the camera was held (EXIF orientation)."""
     with open(path, "rb") as f:
         data = f.read(1 << 20)
 
@@ -27,40 +28,67 @@ def _read(path: str) -> tuple[list[Point], int]:
     else:
         start, end = 0, "<" if data[:2] == b"II" else ">"
         main = table(0)
-        maker = number(table(0, number(main[0x8769]))[0x927C])
-        if data[maker:maker + 6] == b"Nikon\0":
-            turn = struct.unpack_from(end + "H", data, main[0x0112])[0] if 0x0112 in main else 1
-            start, end = maker + 10, "<" if data[maker + 10:maker + 12] == b"II" else ">"
-            return _nikon(data, start + number(table(start)[0xB7]), end), turn
-        note = table(0, maker)
+        note = table(0, number(table(0, number(main[0x8769]))[0x927C]))
     turn = struct.unpack_from(end + "H", data, main[0x0112])[0] if 0x0112 in main else 1
     at = note[0x26]
-    return _canon(struct.unpack_from(f"{end}{number(at - 4)}h", data, start + number(at))), turn
+    return struct.unpack_from(f"{end}{number(at - 4)}h", data, start + number(at)), turn
 
 
-def _canon(d: tuple[int, ...]) -> list[Point]:
+# Where AFImageWidth, AFImageHeight, AFAreaXPosition (centre), ...Y, AFAreaWidth, AFAreaHeight sit in
+# Nikon's AFInfo2, per version: DSLR live view, Z 6/Z 7 generation, Z 8/Z 9 and later.
+NIKON_AF = {b"0100": 0x10, b"0101": 0x10, b"0300": 0x2A, b"0400": 0x3E}
+
+
+def _nikon(path: str) -> tuple[list[tuple[float, float, float, float]], int]:
+    """The focus area from Nikon's AFInfo2 (maker note tag 0xB7), and how the camera was held."""
+    with open(path, "rb") as f:
+        data = f.read(1 << 20)
+
+    def entries(base: int, order: str, at: int) -> dict[int, int]:
+        count = struct.unpack_from(order + "H", data, base + at)[0]
+        return {struct.unpack_from(order + "H", data, base + at + 2 + 12 * i)[0]: base + at + 2 + 12 * i
+                for i in range(count)}
+
+    order = "<" if data[:2] == b"II" else ">"
+    u32 = lambda at, o=order: struct.unpack_from(o + "I", data, at)[0]   # noqa: E731
+    main = entries(0, order, u32(4))
+    turn = struct.unpack_from(order + "H", data, main[0x0112] + 8)[0] if 0x0112 in main else 1
+    note = u32(entries(0, order, u32(main[0x8769] + 8))[0x927C] + 8)
+    if data[note:note + 6] != b"Nikon\0":
+        raise ValueError("not a Nikon maker note")
+    base = note + 10                                    # the maker note is a TIFF of its own
+    nord = "<" if data[base:base + 2] == b"II" else ">"
+    tag = entries(base, nord, u32(base + 4, nord))[0xB7]
+    af = data[base + u32(tag + 8, nord):][:u32(tag + 4, nord)]
+    at = NIKON_AF.get(af[:4])
+    if at is None or (af[:4] in (b"0100", b"0101") and not af[4]):     # DSLR viewfinder: no position
+        return [], turn
+    wide, high, x, y, w, h = struct.unpack_from(nord + "6H", af, at)
+    if not (100 < wide and 100 < high and 0 < x <= wide and 0 < y <= high):
+        return [], turn
+    return [(x / wide, y / high, (w or wide * 0.04) / wide, (h or high * 0.06) / high)], turn
+
+
+def _canon_points(path: str) -> tuple[list[tuple[float, float, float, float]], int]:
+    d, turn = _canon(path)
     n, wide, high = d[2], d[6] & 0xFFFF, d[7] & 0xFFFF
     widths, heights, xs, ys = (d[8 + i * n:8 + (i + 1) * n] for i in range(4))
     used = d[8 + 4 * n:8 + 4 * n + (n + 15) // 16]
     return [(0.5 + xs[i] / wide, 0.5 - ys[i] / high, widths[i] / wide, heights[i] / high)
-            for i in range(n) if used[i // 16] >> (i % 16) & 1]
-
-
-def _nikon(data: bytes, at: int, end: str) -> list[Point]:
-    """Mirrorless cameras and live view give the place; the viewfinder points of an SLR are not places in the photo."""
-    place = {b"03": 0x2A, b"04": 0x3E}.get(data[at:at + 2])
-    if place is None or data[at + 7] != 1:
-        return []
-    wide, high, x, y, w, h = struct.unpack_from(end + "6H", data, at + place)
-    return [(x / wide, y / high, w / wide, h / high)] if x and y else []
+            for i in range(n) if used[i // 16] >> (i % 16) & 1], turn
 
 
 @lru_cache(maxsize=64)
-def focus_points(path: str) -> tuple[Point, ...]:
+def focus_points(path: str) -> tuple[tuple[float, float, float, float], ...]:
     """The focus points used: centre, width and height in fractions of the upright photo. Empty when unknown."""
-    try:
-        points, turn = _read(path)
-    except (OSError, ValueError, KeyError, IndexError, ZeroDivisionError, struct.error):
+    points, turn = [], 1
+    for read in ((_nikon, _canon_points) if path.lower().endswith((".nef", ".nrw")) else (_canon_points, _nikon)):
+        try:
+            points, turn = read(path)
+            break
+        except (OSError, ValueError, KeyError, IndexError, ZeroDivisionError, struct.error):
+            continue
+    if not points:
         return ()
     turned = {3: lambda x, y, w, h: (1 - x, 1 - y, w, h), 6: lambda x, y, w, h: (1 - y, x, h, w),
               8: lambda x, y, w, h: (y, 1 - x, h, w)}.get(turn)

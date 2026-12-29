@@ -2,7 +2,8 @@
 
 ``sync`` places new photos and moves already sorted ones when their rating or
 kind changes, so corrections show up in the folders right away. RAW+JPEG pairs
-and XMP sidecars travel along. Ratings (and the kind and names as keywords) go into XMP,
+and XMP sidecars travel along. With a ``rename`` pattern the files are named after
+when they were taken: 2026-06-27_10-04-15_00_EOS 7D Mark II.CR2. Ratings (and the kind and names as keywords) go into XMP,
 which Lightroom, Bridge, Capture One, darktable and digiKam read; unsharp = -1
 (Lightroom: "Rejected").
 """
@@ -14,6 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Sequence
 
+from . import exif
 from .classify import LABELS
 from .loader import companions
 from .scoring import UNSHARP
@@ -118,17 +120,53 @@ def target_folder(output: Path, rating: int, kind: str | None, group: bool = Tru
     return (output / LABELS.get(kind, kind) if group and kind else output) / FOLDERS[rating]
 
 
-def _transfer(src: Path, folder: Path, op) -> Path:
-    """Copy/move a photo plus its sidecars and RAW+JPEG partner into ``folder``."""
+def _same(a: Path, b: Path) -> bool:
+    try:
+        return a.exists() and a.samefile(b)
+    except OSError:
+        return False
+
+
+def _transfer(src: Path, folder: Path, op, stem: tuple | None = None) -> Path:
+    """Copy/move a photo plus its sidecars and RAW+JPEG partner into ``folder``; ``stem`` (see exif.plan)
+    renames it, taking the next number up when the name is taken by another photo."""
+
+    def name(i: int) -> str:
+        if stem:
+            return exif.file_name(stem, i, src.suffix)
+        return src.name if i == 0 else f"{src.stem}_{i}{src.suffix}"
+
     folder.mkdir(parents=True, exist_ok=True)
-    dest, i = folder / src.name, 1
-    while dest.exists():
-        dest, i = folder / f"{src.stem}_{i}{src.suffix}", i + 1
+
+    dest, i = folder / name(0), 0
+    while dest.exists() and not _same(dest, src):
+        i += 1
+        dest = folder / name(i)
+    if _same(dest, src):
+        return src                                  # already there under this name
     extras = sidecars(src) + companions(src)
     op(str(src), str(dest))
     for e in extras:
         op(str(e), str(dest.with_name(dest.stem + e.name[len(src.stem):])))
     return dest
+
+
+def rename(files: dict[str, Path], pattern: str, originals: dict[str, str] | None = None,
+           record: Callable[[str, str], None] | None = None) -> tuple[dict[str, Path], list[str]]:
+    """Rename photos where they are (with their sidecars and JPEG partner). Returns photo -> new file, errors."""
+    done, errors = {}, []
+    for key, stem in exif.plan(files, pattern, originals).items():
+        f = files[key]
+        try:
+            new = _transfer(f, f.parent, shutil.move, stem)
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"{f.name}: {exc}")
+            continue
+        if new != f:
+            done[key] = new
+            if record:
+                record(key, str(new))
+    return done, errors
 
 
 @dataclass
@@ -140,7 +178,8 @@ class SyncResult:
 
 def sync(items: Sequence[tuple], output: Path | None, placed: dict | None = None, action: str = "copy",
          write_xmp: bool = True, group: bool = True, progress: Callable[[int, int], None] | None = None,
-         record: Callable[[str, str], None] | None = None) -> SyncResult:
+         record: Callable[[str, str], None] | None = None, rename: str = "",
+         originals: dict[str, str] | None = None) -> SyncResult:
     """Make the output match ``items`` = [(photo, rating, kind[, names[, exposure]]), ...].
 
     action: "copy" (originals untouched), "move", or "xmp" (nothing moves, the
@@ -148,9 +187,15 @@ def sync(items: Sequence[tuple], output: Path | None, placed: dict | None = None
     photo went last time, so a changed rating moves that file instead of copying again. Photos that are
     already inside the output (you opened the sorted folder) stay put or move within it, never copied.
     ``record(photo, dest)`` is called after every transfer, so nothing is forgotten if the app closes mid-way.
+    ``rename``: a name pattern (exif.PRESETS) for the files, from their EXIF date, time and camera; photos
+    without a date keep their name. ``originals``: photo -> its first file name, for {original}.
     """
     res = SyncResult(placed=dict(placed or {}))
     output = output.resolve() if output else None
+    stems: dict = {}
+    if rename and action != "xmp" and output is not None:
+        here = {p: Path(p) if Path(p).exists() else Path(res.placed.get(p, p)) for p, *_ in items}
+        stems = exif.plan(here, rename, originals)
     for n, (path, rating, kind, *rest) in enumerate(items, 1):
         names = list(rest[0]) if rest else []
         ev = rest[1] if len(rest) > 1 else None
@@ -164,14 +209,20 @@ def sync(items: Sequence[tuple], output: Path | None, placed: dict | None = None
                 if (cur is None or not cur.exists()) and src.exists() and output in src.resolve().parents:
                     cur = src                                          # already inside the output
                 in_output = cur is not None and cur.exists() and output in cur.resolve().parents
+                stem = stems.get(path)
                 if in_output and cur.resolve().parent == folder:
+                    if stem and (new := _transfer(cur, folder, shutil.move, stem)) != cur:   # renamed in place
+                        cur = res.placed[path] = new
+                        if record:
+                            record(path, str(new))
+                        res.changed += 1
                     if write_xmp and not up_to_date(cur, names, ev):   # newly named / corrected
                         write_rating(cur, rating, keyword, ev)
                     continue
                 if in_output or (cur is not None and cur.exists() and not src.exists()):
-                    dest = _transfer(cur, folder, shutil.move)       # re-sort within the output
+                    dest = _transfer(cur, folder, shutil.move, stem)  # re-sort within the output
                 else:
-                    dest = _transfer(src, folder, shutil.move if action == "move" else shutil.copy2)
+                    dest = _transfer(src, folder, shutil.move if action == "move" else shutil.copy2, stem)
                 if write_xmp or ev is not None:
                     write_rating(dest, rating, keyword, ev)
                 res.placed[path] = str(dest)
