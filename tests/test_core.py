@@ -349,6 +349,31 @@ def canon_file(path, points, on, turn=1):
     return path
 
 
+def nikon_file(path, version, place, turn=1, live=1):
+    """The part of a NEF that says where the camera focused."""
+    import struct
+    af = bytearray(version + bytes(100))
+    af[7] = live
+    struct.pack_into("<6H", af, place, 6000, 4000, 4500, 1000, 300, 400)
+    table = lambda *tags: struct.pack("<H", len(tags)) + b"".join(struct.pack("<HHII", *t) for t in tags) + b"\0" * 4
+    note = b"Nikon\0\x02\x10\0\0" + b"II*\0" + struct.pack("<I", 8) + table((0xB7, 7, len(af), 26)) + af
+    path.write_bytes(b"II*\0" + struct.pack("<I", 8) + table((0x0112, 3, 1, turn), (0x8769, 4, 1, 38))
+                     + table((0x927C, 7, len(note), 56)) + note)
+    return path
+
+
+def test_focus_area_of_nikon(tmp_path):
+    import pytest
+
+    from raw_sorter.focus import focus_points
+    for version, place in ((b"0300", 0x2A), (b"0400", 0x3E)):
+        file = nikon_file(tmp_path / f"{version.decode()}.nef", version, place)
+        assert focus_points(str(file)) == (pytest.approx([0.75, 0.25, 0.05, 0.1]),)
+    assert focus_points(str(nikon_file(tmp_path / "b.nef", b"0300", 0x2A, 6))) == (pytest.approx([0.75, 0.75, 0.1, 0.05]),)
+    assert focus_points(str(nikon_file(tmp_path / "slr.nef", b"0300", 0x2A, 1, 0))) == ()
+    assert focus_points(str(nikon_file(tmp_path / "old.nef", b"0100", 0x2A))) == ()
+
+
 def test_focus_points(tmp_path):
     import pytest
 

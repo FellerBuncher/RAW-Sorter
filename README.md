@@ -75,7 +75,7 @@ Two checkboxes under the preview, which also work full screen:
 - **Overexposure** (**O**): red where the photo is burnt out, blue where the
   shadows are solid black. This looks at the picture the camera made; the RAW
   file often still holds a little more.
-- **Focus points** (**P**): boxes where the camera focused (Canon RAW files).
+- **Focus points** (**P**): boxes where the camera focused (Canon RAW files, and Nikon mirrorless or live view).
 
 ## Dark photos: corrected without touching the RAW
 
