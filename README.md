@@ -98,6 +98,14 @@ below. Nikon files that the built-in RAW library does not know yet, such as
 the High Efficiency NEF of the Z 8 and Z 9, are shown from the full-size JPEG
 preview stored in the file.
 
+## Other cameras and lenses
+
+Canon and Nikon come first. Support for Sony cameras is **not planned**.
+
+Lens corrections are in [RAW Developer](https://github.com/FellerBuncher/RAW-Developer), which knows Canon, Nikon and
+Sigma lenses. Other brands of lenses will be added on request:
+[ask for yours](https://github.com/FellerBuncher/RAW-Developer/issues).
+
 ## Overexposure and focus points
 
 Two checkboxes under the preview, which also work full screen:
@@ -154,7 +162,7 @@ decides, so a great shoot can get many five-star shots.
 ## Using the app
 
 1. **Open folder…** or drag a folder onto the window. The arrow next to
-   it has *Include sub-folders* and *Show JPEG and TIFF too*. Any camera: Canon (CR3/CR2), Nikon, Sony,
+   it has *Include sub-folders* and *Show JPEG and TIFF too*. Canon (CR3/CR2), Nikon,
    Fujifilm, Olympus/OM, Panasonic, Pentax, Leica, Hasselblad, DNG…
 2. It analyses every photo and **suggests** a kind and 1–5 stars or Unsharp.
    Nothing is moved or copied yet.

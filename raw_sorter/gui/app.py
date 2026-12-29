@@ -376,7 +376,7 @@ class MainWindow(QMainWindow):
         icon = label("")
         icon.setPixmap(theme.app_icon().pixmap(96, 96))
         title = label("Sort your photos", "Welcome")
-        sub = label("Open or drop a folder of RAW files (Canon, Nikon, Sony, Fujifilm, Olympus, Panasonic, Pentax, "
+        sub = label("Open or drop a folder of RAW files (Canon, Nikon, Fujifilm, Olympus, Panasonic, Pentax, "
                     "Leica, DNG…).\nEvery photo is recognised (airshow, birds, wildlife, landscape, portrait, sport, "
                     "concert, macro, food…),\nchecked for sharpness and composition and given 1–5 stars or Unsharp.\n"
                     "Correct what you disagree with: the app learns your taste. Nothing moves until you press "

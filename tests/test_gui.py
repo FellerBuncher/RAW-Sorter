@@ -332,8 +332,9 @@ def test_overexposure_and_focus_points(tmp_path, photo_factory, monkeypatch):
         return any(c.red() > 200 and c.green() < 90 and c.blue() < 90 for c in colours)
 
     def preview(x, y):
-        image = d.preview.pixmap().toImage()
-        return red(image, x * image.width(), y * image.height())
+        image, photo = d.preview.grab().toImage(), d.preview.pm           # the photo is in the middle, scaled to fit
+        scale = min(image.width() / photo.width(), image.height() / photo.height())
+        return red(image, image.width() / 2 + (x - 0.5) * photo.width() * scale, image.height() / 2 + (y - 0.5) * photo.height() * scale)
     assert not preview(0.1, 0.5) and not preview(0.7, 0.25)
     d.clipping.click()
     assert preview(0.1, 0.5) and not preview(0.7, 0.25)
@@ -499,3 +500,20 @@ def test_rename_button_and_setting(monkeypatch, tmp_path):
     assert sorted(p.name for p in shots.glob("*.JPG")) == ["IMG_0000.JPG", "IMG_0001.JPG", "IMG_0002.JPG"]  # originals kept
     assert win.unsorted() == []
     win.close()
+
+
+def test_detail_panel_at_any_size():
+    """The scrolling part once made Qt lay it out without end (a crash) at some heights."""
+    from PySide6.QtGui import QPixmap
+    from raw_sorter.gui.widgets import DetailPanel
+    app = QApplication.instance() or QApplication([])
+    panel, picture = DetailPanel(), QPixmap(1400, 933)
+    picture.fill()
+    panel.show()
+    for n, (width, height) in enumerate((w, h) for w in (360, 395, 470) for h in range(500, 1300, 5)):
+        panel.resize(width, height)
+        panel.set_images(*(picture, picture) if n % 2 else (None, None))
+        panel.notes.setText("a longer note " * (n % 23))
+        panel.exp_info.setText("text " * (n % 31))
+        app.processEvents()
+    panel.close()

@@ -229,19 +229,24 @@ class ImageLabel(QLabel):
 
     def set(self, pm: QPixmap | None, text: str = "") -> None:
         self.pm = pm
-        if pm is None:
-            self.clear()
-            self.setText(text)
-        self.resizeEvent(None)
+        self.setText(text if pm is None else "")
+        self.update()
 
-    def resizeEvent(self, e):
-        if self.pm is not None and not self.pm.isNull():
-            shown = self.pm.scaled(self.size(), Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
-            if self.focus:
-                p = QPainter(shown)
-                draw_focus(p, QRectF(shown.rect()), self.focus)
-                p.end()
-            self.setPixmap(shown)
+    def paintEvent(self, e) -> None:
+        """Painted, not set as the label's pixmap: that asks for a new layout at every resize, without end."""
+        super().paintEvent(e)
+        if self.pm is None or self.pm.isNull():
+            return
+        ratio = self.devicePixelRatioF()
+        shown = self.pm.scaled(self.size() * ratio, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+        shown.setDevicePixelRatio(ratio)
+        size = shown.deviceIndependentSize()
+        place = QRectF((self.width() - size.width()) / 2, (self.height() - size.height()) / 2, size.width(), size.height())
+        p = QPainter(self)
+        p.drawPixmap(place.topLeft(), shown)
+        if self.focus:
+            draw_focus(p, place, self.focus)
+        p.end()
 
 
 class DetailPanel(QWidget):
@@ -350,6 +355,7 @@ class DetailPanel(QWidget):
         scroll.setWidget(panels)
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)     # coming and going, it would rewrap the texts
         lay.addWidget(scroll, 7)
         box = QVBoxLayout(panels)
         box.setContentsMargins(0, 0, 0, 0)
