@@ -395,4 +395,46 @@ def test_develop_opens_the_same_folder_and_photo(tmp_path, photo_factory, monkey
     monkeypatch.setattr(gui.QDesktopServices, "openUrl", lambda url: opened.append(url.toString()))
     win.develop_btn.click()
     assert opened == [developer.PAGE] and len(started) == 2
+
+
+def test_rename_button_and_setting(monkeypatch, tmp_path):
+    from PySide6.QtWidgets import QMessageBox
+    from raw_sorter.gui.app import MainWindow
+    from raw_sorter.gui.widgets import SettingsDialog
+    from test_core import shot_with_exif
+
+    shots = tmp_path / "show"
+    shots.mkdir()
+    for i in range(3):
+        shot_with_exif(shots / f"IMG_{i:04d}.JPG", when=f"2026:06:27 10:04:1{i // 2}", subsec=str(i), seed=i)
+    app = QApplication.instance() or QApplication([])
+    win = MainWindow()
+    win.jpeg.setChecked(True)
+    win.show()
+    assert win.settings.rename and not win.tool_actions[win.rename_btn].isVisible()            # automatic: no button
+    dlg = SettingsDialog(win.settings, "x", 0)
+    dlg.rename.setChecked(False)
+    dlg.pattern.setEditText("")
+    for b in dlg.findChildren(type(dlg.check_now)):
+        if b.text() in ("Date", "Nr"):
+            b.click()                                                   # build "{date}_{nr}" with the buttons
+    assert dlg.pattern.currentText() == "{date}_{nr}" and "2026-06-27_00.CR2" in dlg.example.text()
+    dlg.apply_to(win.settings)
+    win.show_rename_button()
+    assert win.tool_actions[win.rename_btn].isVisible()                                # by hand: the button is there
+    win.open_folder(shots)
+    wait(lambda: win.worker is None and win.sorter is None)
+    for i in range(win.proxy.rowCount()):
+        win.select(i)
+        win.rate(3)
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes)
+    win.sort_files()
+    wait(lambda: win.sorter is None)
+    sorted_names = sorted(p.name for p in (shots / "Sorted").rglob("*.JPG"))
+    assert sorted_names == ["IMG_0000.JPG", "IMG_0001.JPG", "IMG_0002.JPG"]     # not renamed unasked
+    win.rename_files()
+    assert sorted(p.name for p in (shots / "Sorted").rglob("*.JPG")) == [
+        "2026-06-27_00.JPG", "2026-06-27_01.JPG", "2026-06-27_02.JPG"]
+    assert sorted(p.name for p in shots.glob("*.JPG")) == ["IMG_0000.JPG", "IMG_0001.JPG", "IMG_0002.JPG"]  # originals kept
+    assert win.unsorted() == []
     win.close()

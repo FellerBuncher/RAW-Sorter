@@ -63,6 +63,8 @@ class Settings:
     action: str = "copy"            # copy | move | xmp
     write_xmp: bool = True
     group_by_category: bool = True
+    rename: bool = True             # rename while sorting; off: a "Rename files" button does it when you ask
+    rename_pattern: str = "{date}_{time}_{nr}_{camera}"   # 2026-06-27_10-04-15_00_EOS 7D Mark II.CR2
     auto_move: bool = False         # move/copy right away; off = only suggest, you press "Sort files"
     check_updates: bool = True      # look for a newer release on GitHub at start
     watch_folder: str = ""          # hands-free inbox: new photos here are sorted automatically

@@ -14,12 +14,12 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
                                QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QProgressBar, QPushButton,
                                QSizePolicy, QSlider, QSplitter, QStackedWidget, QToolBar, QVBoxLayout, QWidget)
 
-from .. import __version__, developer, updater
+from .. import __version__, developer, exif, updater
 from ..analyze import Analysis, analyze_many, default_workers
 from ..classify import CATEGORIES, LABELS
 from ..focus import focus_points
 from ..loader import find_photos, load_preview
-from ..organizer import FOLDERS, sync, target_folder, up_to_date
+from ..organizer import FOLDERS, rename, sync, target_folder, up_to_date
 from ..learning import FULL_AT
 from ..names import PERSON, TYPE
 from ..scoring import UNSHARP, Prediction, Rater, brighten, dark_ev, needs_review, references, scene_features
@@ -282,6 +282,7 @@ class MainWindow(QMainWindow):
         self.watching = False
         if (geo := self.qs.value("geometry")) is not None:
             self.restoreGeometry(geo)
+        self.show_rename_button()
         self.update_side()
 
     # ------------------------------------------------------------------ layout
@@ -322,11 +323,15 @@ class MainWindow(QMainWindow):
         self.open_out = self._button("Show sorted photos", self.show_output)
         self.develop_btn = self._button("Develop", self.develop)
         self.develop_btn.setToolTip("Open this folder in RAW Developer, with the same photo selected")
+        self.rename_btn = self._button("Rename files", self.rename_files)
+        self.rename_btn.setToolTip("Name the photos after when they were taken (the format is in Settings); "
+                                   "with several selected, only those")
         self.sort_btn = self._button("Sort files", self.sort_files, primary=True)
         self.sort_btn.setToolTip("Move or copy the photos into their star folders, as suggested and corrected")
-        for b in (self.open_out, self.develop_btn, self.sort_btn):
+        self.tool_actions = {}
+        for b in (self.open_out, self.develop_btn, self.rename_btn, self.sort_btn):
             b.setEnabled(False)
-            tb.addWidget(b)
+            self.tool_actions[b] = tb.addWidget(b)
 
     @staticmethod
     def _button(text, fn, primary=False) -> QPushButton:
@@ -560,7 +565,9 @@ class MainWindow(QMainWindow):
                  if not i.failed and i.rating is not None]
         s = self.settings
         self.sorter = Sorter((items, self.output(), self.store.placements(), s.action, s.write_xmp, s.group_by_category),
-                             {"record": lambda p, d: self.store.save_placements({p: d})}, self)   # each move, at once
+                             {"record": lambda p, d: self.store.save_placements({p: d}),        # each move, at once
+                              "rename": s.rename_pattern if s.rename else "",
+                              "originals": self.originals([i[0] for i in items]) if s.rename else None}, self)
         self.sorter.done.connect(self.sorted)
         self.status.setText("Sorting…")
         self.sort_btn.setEnabled(False)
@@ -597,7 +604,8 @@ class MainWindow(QMainWindow):
                 cur = i.path if norm(i.path).startswith(root + os.sep) else None
             target = norm(target_folder(out, i.rating, i.category, s.group_by_category))
             if cur is None or norm(os.path.dirname(cur)) != target or (
-                    i.exposure is not None and not up_to_date(Path(cur), (), i.exposure)):   # corrected since
+                    i.exposure is not None and not up_to_date(Path(cur), (), i.exposure)) or (   # corrected since
+                    s.rename and not self.well_named(i, Path(cur))):                          # to be renamed
                 todo.append(i)
         return todo
 
@@ -822,6 +830,7 @@ class MainWindow(QMainWindow):
             self.sort_btn.setEnabled(bool(n))
         out = self.output()
         self.open_out.setEnabled(bool(out and out.is_dir() and self.settings.action != "xmp"))
+        self.rename_btn.setEnabled(any(not i.failed for i in self.model.items))
         ok = [i for i in self.model.items if not i.failed]
         counts = {ALL: len(self.model.items), TODO: sum(not i.confirmed for i in ok),
                   REVIEW: sum(not i.confirmed and needs_review(i.prediction) for i in ok),
@@ -954,6 +963,7 @@ class MainWindow(QMainWindow):
             return
         dlg.apply_to(self.settings)
         self.store.save_settings(self.settings)
+        self.show_rename_button()
         if dlg.reset_requested:
             self.store.clear_labels()
             self.chosen, self.undo_stack = {}, []
@@ -978,6 +988,55 @@ class MainWindow(QMainWindow):
         return f"Starts once your taste is learned: {done} of {need} star ratings so far."
 
     # ------------------------------------------------------------------ updates
+    # ------------------------------------------------------------------ names
+    def show_rename_button(self) -> None:
+        """Renaming by hand only when it does not happen automatically while sorting."""
+        self.tool_actions[self.rename_btn].setVisible(not self.settings.rename)
+
+    def originals(self, paths) -> dict[str, str]:
+        """Each photo's first known file name (for {original}), also after it was renamed."""
+        return {p: Path(self.store.aliases(p)[-1]).stem for p in paths}
+
+    def well_named(self, item: Item, f: Path) -> bool:
+        """Does the file already have its name from the pattern (any number)? Photos without a date: yes."""
+        shot = exif.read(f)
+        if shot is None:
+            return True
+        pre, post, optional = exif.render(self.settings.rename_pattern, shot, self.originals([item.path])[item.path])
+        stem = f.stem
+        if optional:
+            return stem == pre or (stem.startswith(pre + "_") and stem[len(pre) + 1:].isdigit())
+        return stem.startswith(pre) and stem.endswith(post) and stem[len(pre):len(stem) - len(post)].isdigit()
+
+    def rename_files(self) -> None:
+        """Rename the selected photos (or all in view) after the pattern: sorted ones in the sorted folder,
+        the others where they are."""
+        sel = self.selected()
+        items = sel if len(sel) > 1 else [self.proxy.index(r, 0).data(ItemRole) for r in range(self.proxy.rowCount())]
+        placed = self.store.placements()
+        files = {}
+        for i in items:
+            if i.failed:
+                continue
+            f = Path(placed[i.path]) if i.path in placed and Path(placed[i.path]).exists() else Path(i.path)
+            if f.exists() and not self.well_named(i, f):
+                files[i.path] = f
+        if not files:
+            return self.status.setText("These photos already have their names (or no date in their EXIF).")
+        first = next(iter(files.values()))
+        if QMessageBox.question(
+                self, "Rename files",
+                f"Rename {len(files)} photo{'s' * (len(files) > 1)} after when they were taken?\n\n"
+                f"For example: {first.name}  →  {exif.example(self.settings.rename_pattern, first.suffix)}\n\n"
+                "Sorted photos are renamed in the sorted folder, the others where they are, together with their "
+                "XMP sidecars and JPEG partners. The format is in Settings.") != QMessageBox.StandardButton.Yes:
+            return
+        done, errors = rename(files, self.settings.rename_pattern, self.originals(files),
+                              record=lambda p, d: self.store.save_placements({p: d}))
+        self.status.setText(f"{len(done)} photos renamed" + (f", {len(errors)} failed: {errors[0]}" if errors else ""))
+        if any(Path(k) == f for k, f in files.items() if k in done) and self.folder:   # originals renamed: reload
+            self.open_folder(self.folder)
+
     def _job(self, fn, done, progress=None) -> None:
         job = Job(fn, self)
         self.jobs.append(job)

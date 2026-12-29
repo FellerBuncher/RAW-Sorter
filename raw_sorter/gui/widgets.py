@@ -6,10 +6,11 @@ import numpy as np
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QCompleter, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog, QFormLayout,
-    QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QProgressBar, QPushButton, QSizePolicy,
+    QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QProgressBar, QPushButton, QSizePolicy,
     QSpinBox, QStyle, QStyledItemDelegate, QVBoxLayout, QWidget,
 )
 
+from .. import exif
 from ..classify import CATEGORIES, LABELS
 from ..names import PERSON, TYPE, split
 from ..scoring import (UNSHARP, Settings, brighten, composition, dark_ev, effective_sharpness, exposure, profile,
@@ -514,6 +515,35 @@ class SettingsDialog(QDialog):
         form.addRow(self.xmp)
         lay.addWidget(box)
 
+        box = QGroupBox("File names")
+        form = QFormLayout(box)
+        self.rename = QCheckBox("Rename automatically when sorting")
+        self.rename.setToolTip("Off: nothing is renamed until you press Rename files in the main window")
+        self.rename.setChecked(s.rename)
+        form.addRow(self.rename)
+        self.pattern = QComboBox()
+        self.pattern.setEditable(True)
+        self.pattern.addItems(exif.PRESETS)
+        self.pattern.setEditText(s.rename_pattern)
+        self.pattern.setToolTip("Pick one, or type your own and use the buttons below to add parts")
+        form.addRow("Name", self.pattern)
+        chips = QWidget()
+        grid = QGridLayout(chips)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setSpacing(4)
+        for n, (token, (text, means)) in enumerate(exif.TOKENS.items()):
+            b = QPushButton(text)
+            b.setToolTip(f"{token}: {means}")
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            b.clicked.connect(lambda _=False, t=token: self._insert(t))
+            grid.addWidget(b, n // 6, n % 6)
+        form.addRow("Add", chips)
+        self.example = label("", "Muted", wrap=True)
+        form.addRow("Example", self.example)
+        self.pattern.editTextChanged.connect(self._example)
+        self._example()
+        lay.addWidget(box)
+
         box = QGroupBox("Rating")
         form = QFormLayout(box)
         self.mode = QComboBox()
@@ -595,9 +625,24 @@ class SettingsDialog(QDialog):
             return
         self.accept()
 
+    def _insert(self, token: str) -> None:
+        """Add a part where the cursor is, with a separator when needed."""
+        edit = self.pattern.lineEdit()
+        text, pos = edit.text(), edit.cursorPosition()
+        sep = "_" if pos and text[pos - 1] not in "_- ." else ""
+        edit.setText(text[:pos] + sep + token + text[pos:])
+        edit.setCursorPosition(pos + len(sep + token))
+        edit.setFocus()
+
+    def _example(self, *_) -> None:
+        text = self.pattern.currentText()
+        note = "" if "{nr}" in text else "<br>No Nr: _01, _02 … is added only when two photos would get the same name."
+        self.example.setText(f"<b style='color:{theme.TEXT}'>{exif.example(text)}</b>{note}")
+
     def apply_to(self, s: Settings) -> None:
         s.auto_move, s.action, s.output = self.auto.isChecked(), self.action.currentData(), self.output.text().strip()
         s.group_by_category, s.write_xmp, s.mode = self.group.isChecked(), self.xmp.isChecked(), self.mode.currentData()
+        s.rename, s.rename_pattern = self.rename.isChecked(), self.pattern.currentText().strip() or exif.DEFAULT
         s.distribution, s.blur_threshold, s.relative_blur = [b.value() for b in self.dist], self.blur.value(), self.rel.value()
         s.check_updates, s.hands_free, s.watch_folder = (self.updates.isChecked(), self.hands_free.isChecked(),
                                                          self.watch.text().strip())

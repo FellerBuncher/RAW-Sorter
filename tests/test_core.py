@@ -360,3 +360,67 @@ def test_focus_points(tmp_path):
         assert focus_points(str(file)) == (pytest.approx(expected),)
     (tmp_path / "cut.cr2").write_bytes(file.read_bytes()[:70])
     assert focus_points(str(tmp_path / "cut.cr2")) == () == focus_points(str(tmp_path / "missing.cr2"))
+
+
+def shot_with_exif(path, when="2026:06:27 10:04:15", subsec="", model="Canon EOS 7D Mark II", seed=0, kind="jpeg"):
+    """A photo with camera EXIF; kind 'tiff' / 'cr3' imitate how CR2 (TIFF) and CR3 (CMT boxes) store it."""
+    from conftest import make_airshow_photo
+    e = Image.Exif()
+    e[0x010F], e[0x0110] = model.split()[0], model
+    e.get_ifd(0x8769)[0x9003] = when
+    if subsec:
+        e.get_ifd(0x8769)[0x9291] = subsec
+    img = make_airshow_photo(seed, size=(300, 200))
+    if kind == "cr3":
+        tiff = e.tobytes()[6:]
+        Path(path).write_bytes(b"\0\0\0\x18ftypcrx " + bytes(40) + b"\0\0\0\x50CMT1" + tiff + bytes(16))
+    else:
+        img.save(path, "TIFF" if kind == "tiff" else "JPEG", exif=e.tobytes())
+    return Path(path)
+
+
+def test_exif_and_names(tmp_path):
+    from raw_sorter import exif
+    for kind in ("jpeg", "tiff", "cr3"):
+        shot = exif.read(shot_with_exif(tmp_path / f"x_{kind}.cr2", kind=kind))
+        assert shot and shot.when == "2026-06-27 10:04:15" and shot.model == "EOS 7D Mark II" and shot.make == "Canon"
+    assert exif.model_name("NIKON CORPORATION", "NIKON D850") == "D850"
+    assert exif.example(exif.DEFAULT) == "2026-06-27_10-04-15_00_EOS 7D Mark II.CR2"
+    assert exif.example("{year}{month}{day}_{nr}") == "20260627_00.CR2"
+    assert exif.example("{date} {original}") == "2026-06-27 IMG_1234.CR2"
+    assert exif.example("a:b {bogus}{nr}") == "a-b 00.CR2"              # never a forbidden character
+    (tmp_path / "plain.jpg").write_bytes(b"\xff\xd8 no exif")
+    assert exif.read(tmp_path / "plain.jpg") is None
+
+
+def test_rename_while_sorting(tmp_path):
+    from raw_sorter.organizer import rename
+    shots, out = tmp_path / "card", tmp_path / "Sorted"
+    shots.mkdir()
+    # a burst of three in one second, shot in this order (the camera's file numbers wrapped around)
+    for name, sub in (("IMG_9999.JPG", "10"), ("IMG_0001.JPG", "40"), ("IMG_0002.JPG", "70")):
+        shot_with_exif(shots / name, subsec=sub)
+    shot_with_exif(shots / "IMG_0003.JPG", when="2026:06:27 10:04:16")
+    (shots / "IMG_0001.xmp").write_text("<x/>", "utf-8")
+    (shots / "scan.jpg").write_bytes((shots / "IMG_0003.JPG").read_bytes()[:2] + b"no exif")   # no date: keeps name
+    items = [(str(p), 4, "airshow") for p in sorted(shots.iterdir()) if p.suffix != ".xmp"]
+    res = sync(items, out, rename="{date}_{time}_{nr}_{camera}", write_xmp=False)
+    names = {Path(k).name: Path(v).name for k, v in res.placed.items()}
+    assert names["IMG_9999.JPG"] == "2026-06-27_10-04-15_00_EOS 7D Mark II.JPG"
+    assert names["IMG_0001.JPG"] == "2026-06-27_10-04-15_01_EOS 7D Mark II.JPG"
+    assert names["IMG_0002.JPG"] == "2026-06-27_10-04-15_02_EOS 7D Mark II.JPG"
+    assert names["IMG_0003.JPG"] == "2026-06-27_10-04-16_00_EOS 7D Mark II.JPG"      # next second: 00 again
+    assert names["scan.jpg"] == "scan.jpg"
+    assert (out / "Airshow & aviation" / "4 stars" / "2026-06-27_10-04-15_01_EOS 7D Mark II.xmp").exists()
+    # sorting again changes nothing; a new card with a shot from the same second does not overwrite
+    again = sync(items, out, res.placed, rename="{date}_{time}_{nr}_{camera}", write_xmp=False)
+    assert again.changed == 0
+    other = tmp_path / "card2"
+    other.mkdir()
+    shot_with_exif(other / "IMG_5000.JPG", seed=5)
+    more = sync([(str(other / "IMG_5000.JPG"), 4, "airshow")], out, rename="{date}_{time}_{nr}_{camera}", write_xmp=False)
+    assert Path(next(iter(more.placed.values()))).name == "2026-06-27_10-04-15_03_EOS 7D Mark II.JPG"
+    # a different format later: renamed in place, numbers from 00 again
+    files = {k: Path(v) for k, v in res.placed.items() if "scan" not in k}
+    done, errors = rename(files, "{year}{month}{day}_{nr}", {k: Path(k).stem for k in files})
+    assert not errors and sorted(f.name for f in done.values()) == [f"20260627_0{i}.JPG" for i in range(4)]

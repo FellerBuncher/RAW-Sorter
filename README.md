@@ -60,6 +60,23 @@ person or type, and the names go into the XMP keywords, so Lightroom finds
 them too. All recognition runs on your PC (YuNet and SFace from OpenCV for
 faces); nothing leaves it.
 
+## File names from date, time and camera
+
+Sorted photos are named after when they were taken, from their EXIF:
+`2026-06-27_10-04-15_00_EOS 7D Mark II.CR2` (Windows does not allow `:` in file
+names, so the time uses `-`). The number keeps photos from the same second
+apart, 00, 01, … in the order they were shot, always as low as possible; a
+camera shooting 10 frames a second uses 00–09. Photos without a date keep their
+name, and nothing is ever overwritten. XMP sidecars and RAW+JPEG partners are
+renamed along.
+
+In **Settings → File names** you pick another format or build your own by
+clicking parts (Date, Time, Nr, Camera, Make, Original name, Year … Second); an
+example shows the result as you go. Untick **Rename automatically when sorting**
+to rename only when you ask: a **Rename files** button then appears in the main
+window (selected photos, or all in view). Command line: `--name-pattern` and
+`--keep-names`.
+
 ## Full screen
 
 Double-click a photo (or press **F** / **Enter**) to see it full screen at full
