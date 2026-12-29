@@ -31,7 +31,7 @@ APP = "RAW Sorter"
 ALL, REVIEW, DARK, TODO, ERRORS = "all", "review", "dark", "todo", "errors"
 KEYS = ("<b>1–5</b> rate · <b>X</b> unsharp · <b>Space</b> accept · <b>0</b> clear · <b>Ctrl+Z</b> undo · "
         "<b>← →</b> browse · <b>double-click</b> / <b>F</b> full screen · <b>Z</b> 100% there · "
-        "<b>O</b> overexposure · <b>P</b> focus points<br><b>Ctrl/Shift+click</b>, <b>Ctrl+A</b>: select several, then rate, set the kind or "
+        "<b>O</b> overexposure · <b>P</b> focus points · <b>D</b> develop these photos · <b>Shift+D</b> the folder<br><b>Ctrl/Shift+click</b>, <b>Ctrl+A</b>: select several, then rate, set the kind or "
         "name them all at once")
 
 
@@ -276,7 +276,8 @@ class MainWindow(QMainWindow):
                 ("Left", lambda: self.step(-1)), ("O", self.detail.clipping.click),
                 ("P", self.detail.focus.click), ("F", self.full_screen), ("Return", self.full_screen),
                 ("F11", self.full_screen), ("PgUp", lambda: self.step(-1)), ("PgDown", lambda: self.step(1)),
-                ("Ctrl+,", self.open_settings)]:
+                ("Ctrl+,", self.open_settings), ("D", lambda: self.develop_btn.isEnabled() and self.develop(False)),
+                ("Shift+D", lambda: self.develop_btn.isEnabled() and self.develop(True))]:
             QShortcut(QKeySequence(key), self).activated.connect(fn)
         self.viewer: Viewer | None = None
         self.full_token, self.full_key, self.full_pm = 0, None, None
@@ -323,8 +324,14 @@ class MainWindow(QMainWindow):
         self.size.setValue(self.qs.value("thumb", 200, type=int))
         self.size.valueChanged.connect(lambda w: (self.delegate.set_width(w), self.grid.doItemsLayout()))
         self.open_out = self._button("Show sorted photos", self.show_output)
-        self.develop_btn = self._button("Develop", self.develop)
-        self.develop_btn.setToolTip("Open this folder in RAW Developer, with the same photo selected")
+        self.develop_btn = QToolButton(text="Develop ▾")
+        self.develop_btn.setToolTip("Go on in RAW Developer: with the selected photos (D) or the whole folder (Shift+D)")
+        self.develop_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        menu = QMenu(self.develop_btn)
+        menu.aboutToShow.connect(self._develop_menu)
+        self.develop_btn.setMenu(menu)
+        self.develop_photos = menu.addAction("This photo", lambda: self.develop(False))
+        self.develop_folder = menu.addAction("The whole folder", lambda: self.develop(True))
         self.sort_btn = self._button("Sort files", self.sort_files, primary=True)
         self.sort_btn.setToolTip("Move or copy the photos into their star folders, as suggested and corrected")
         for b in (self.open_out, self.develop_btn, self.sort_btn):
@@ -646,16 +653,27 @@ class MainWindow(QMainWindow):
         if out := self.output():
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(out)))
 
-    def develop(self) -> None:
-        """Go on in RAW Developer: the folder of the current photo (where it is now), with that photo selected."""
-        photo = Path(item.path) if (item := self.current()) else None
-        if photo and not photo.exists():                                       # sorted with "move"
-            photo = Path(self.store.placements().get(item.path, photo))
+    def _develop_menu(self) -> None:
+        n = len(self.selected())
+        self.develop_photos.setText(f"The {n} selected photos" if n > 1 else "This photo")
+        self.develop_photos.setEnabled(bool(n))
+
+    def develop(self, whole_folder: bool) -> None:
+        """Go on in RAW Developer with the selected photos, or with the whole folder and the current photo selected."""
+        places = [p for i in self.selected() if (p := Path(self.place(i))).exists()]       # sorting may have moved them
+        item = self.current()
+        photo = Path(self.place(item)) if item else None
         photo = photo if photo and photo.exists() else None
+        if not whole_folder and not places:
+            return
         exe = developer.find()
         if exe:
             try:
-                developer.start(exe, photo.parent if photo else self.folder, photo)
+                if whole_folder:
+                    developer.start(exe, photo.parent if photo else self.folder, photo)
+                else:
+                    photo = photo if photo in places else places[0]
+                    developer.start(exe, photo.parent, photo, places)
                 self.status.setText("Opening RAW Developer…")
             except OSError as exc:
                 QMessageBox.warning(self, APP, f"RAW Developer could not be started:\n{exc}")

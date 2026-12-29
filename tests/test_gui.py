@@ -1,6 +1,7 @@
 """The desktop app, run without a screen."""
 import os
 import time
+from pathlib import Path
 
 import pytest
 
@@ -356,7 +357,7 @@ def test_overexposure_and_focus_points(tmp_path, photo_factory, monkeypatch):
     win.close()
 
 
-def test_develop_opens_the_same_folder_and_photo(tmp_path, photo_factory, monkeypatch):
+def test_develop_opens_photos_or_the_folder(tmp_path, photo_factory, monkeypatch):
     from raw_sorter import developer
     from raw_sorter.gui import app as gui
 
@@ -378,8 +379,8 @@ def test_develop_opens_the_same_folder_and_photo(tmp_path, photo_factory, monkey
     monkeypatch.setattr(developer, "find", lambda: exe)
     monkeypatch.setattr(developer.subprocess, "Popen", lambda args, env, cwd: started.append((args, env)))
     monkeypatch.setenv("QT_PLUGIN_PATH", "ours")
-    win.develop_btn.click()
-    assert started[0][0] == [str(exe), str(shots), "--select", str(photo)]
+    win.develop_folder.trigger()
+    assert started[0][0] == [str(exe), str(shots), "--select", str(photo), "--browse"]
     assert "QT_PLUGIN_PATH" not in started[0][1] and "PATH" in started[0][1]
 
     moved = shots / "Sorted" / photo.name                                 # sorted with "move": follow the photo
@@ -387,14 +388,26 @@ def test_develop_opens_the_same_folder_and_photo(tmp_path, photo_factory, monkey
     win.pool.waitForDone()
     photo.rename(moved)                                                   # (the preview is no longer being read)
     win.store.save_placements({str(photo): str(moved)})
-    win.develop_btn.click()
-    assert started[1][0] == [str(exe), str(moved.parent), "--select", str(moved)]
+    win.develop_folder.trigger()
+    assert started[1][0] == [str(exe), str(moved.parent), "--select", str(moved), "--browse"]
+
+    win._develop_menu()
+    assert win.develop_photos.text() == "This photo"
+    win.develop_photos.trigger()
+    chosen = started[2][0]
+    assert chosen[:5] == [str(exe), str(moved.parent), "--select", str(moved), "--only"]
+    assert Path(chosen[5]).read_text("utf-8").splitlines() == [str(moved)]
+    win.grid.selectAll()                                                  # several, now in two folders
+    win._develop_menu()
+    assert win.develop_photos.text() == "The 2 selected photos"
+    win.develop_photos.trigger()
+    assert set(Path(started[3][0][5]).read_text("utf-8").splitlines()) == {str(moved), str(shots / "IMG_0000.jpg")}
 
     monkeypatch.setattr(developer, "find", lambda: None)                  # not installed: offer the download page
     monkeypatch.setattr(gui.QMessageBox, "question", lambda *a, **k: gui.QMessageBox.StandardButton.Yes)
     monkeypatch.setattr(gui.QDesktopServices, "openUrl", lambda url: opened.append(url.toString()))
-    win.develop_btn.click()
-    assert opened == [developer.PAGE] and len(started) == 2
+    win.develop_folder.trigger()
+    assert opened == [developer.PAGE] and len(started) == 4
     win.close()
 
 

@@ -132,7 +132,7 @@ decides, so a great shoot can get many five-star shots.
    `Sorted\<kind>\<5 stars … 1 star | Unsharp>`. RAW+JPEG pairs and XMP
    sidecars stay together. Corrected something afterwards? The button counts
    the changes again, and the next click moves just those.
-5. **Develop** opens the same folder in
+5. **Develop** opens *this photo* (or the ones you selected; `D`) or *the whole folder* (`Shift+D`) in
    [RAW Developer](https://github.com/FellerBuncher/RAW-Developer), with the
    photo you were looking at selected, to turn the RAW files into JPEGs.
 
