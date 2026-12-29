@@ -1,11 +1,19 @@
 # ★ RAW Sorter
 
 Open a folder of **RAW photos** and RAW Sorter does the rest: it recognises
-what each photo is, checks **sharpness and composition** itself, and sorts
+what each photo is, checks **sharpness and composition** itself, and
 suggests **1–5 stars** or **Unsharp** per photo. Disagree with a rating or a
 kind? Correct it, and the app learns your taste for next time. When you're
 done, **Sort files** moves or copies everything into star folders per kind of
 photo. Nothing moves before you press it.
+
+> ### Use both tools together
+> 1. **RAW Sorter** (this one) recognises and rates your photos and sorts them into folders.
+> 2. [**RAW Developer**](https://github.com/FellerBuncher/RAW-Developer) turns the best ones into finished JPEGs or TIFFs.
+>
+> They are made to be used in conjunction: press *Develop* here and RAW Developer opens your photos, with the stars, names and
+> exposure corrections you gave them. RAW Sorter also works on its own.
+> Get the other one here: **<https://github.com/FellerBuncher/RAW-Developer>**
 
 Your **photos stay on your PC**: everything runs locally, no cloud, no account, no AI service. The only
 connection is the update check with GitHub, which you can turn off in the preferences (⚙).
@@ -15,21 +23,18 @@ connection is the update check with GitHub, which you can turn off in the prefer
 
 ## Install (Windows)
 
-1. Download **`RAWSorter-Setup.exe`**: on GitHub, open **Releases** (right
-   side of the repository page), or the latest run under **Actions →
-   Build → Artifacts**. Every push builds a fresh installer.
+1. Download **`RAWSorter-Setup.exe`** from
+   [Releases](https://github.com/FellerBuncher/RAW-Sorter/releases/latest).
 2. Run it. No administrator rights and no Python needed. You get a Start-menu
    entry, a desktop shortcut (optional) and an uninstaller (*Settings → Apps*).
 
 Windows may warn about an unknown publisher, because the installer is not
 code-signed: choose *More info → Run anyway*.
 
-**Updates** come straight from this repository's GitHub releases (once the
-repository is public). At start the app checks for a newer release; *Update to
+**Updates** come straight from this repository's GitHub releases. At start the app checks for a newer release; *Update to
 vX* in the status bar downloads `RAWSorter-Setup.exe`, installs it over the
 old version and restarts. Your ratings and settings stay. Turn the check off,
-or check now, in the preferences (⚙). While the repository is private the
-check simply finds nothing.
+or check now, in the preferences (⚙).
 
 ## What it recognises
 
@@ -146,7 +151,8 @@ decides, so a great shoot can get many five-star shots.
    | `←` `→` or `PgUp` `PgDn` | previous / next photo |
    | `O` / `P` | show overexposure / focus points |
    | `F`, `F11` or `Enter` | full screen, there `Z` is 100% and `Esc` goes back |
-   | `Ctrl+O` / `Ctrl+,` | open a folder / settings |
+   | `D` / `Shift+D` | develop these photos / the whole folder in RAW Developer |
+   | `Ctrl+O` / `Ctrl+,` | open a folder / preferences |
 
    RAW Developer uses the same keys for the same things.
 
