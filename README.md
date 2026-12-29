@@ -85,6 +85,14 @@ resolution. Zoom in and out with the mouse wheel (around the pointer, up to
 photo. Browse with the arrow keys and rate with
 1–5, X, 0 and Space as usual. Esc or a double-click brings you back.
 
+## Nikon
+
+NEF and NRW files are read like any other RAW file: rated, sorted and renamed
+(`NIKON Z 8` becomes `Z 8` in the file name), with focus points as described
+below. Nikon files that the built-in RAW library does not know yet, such as
+the High Efficiency NEF of the Z 8 and Z 9, are shown from the full-size JPEG
+preview stored in the file.
+
 ## Overexposure and focus points
 
 Two checkboxes under the preview, which also work full screen:
@@ -92,7 +100,9 @@ Two checkboxes under the preview, which also work full screen:
 - **Overexposure** (**O**): red where the photo is burnt out, blue where the
   shadows are solid black. This looks at the picture the camera made; the RAW
   file often still holds a little more.
-- **Focus points** (**P**): boxes where the camera focused (Canon RAW files).
+- **Focus points** (**P**): boxes where the camera focused. Canon RAW files: every point used;
+  Nikon: the focus area of mirrorless Z cameras and of live view shots (a DSLR's viewfinder
+  does not record where its point sits).
 
 ## Dark photos: corrected without touching the RAW
 

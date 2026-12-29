@@ -475,7 +475,8 @@ class DetailPanel(QWidget):
         self.focus_points = points
         self.focus.setText("Focus points" if points else "Focus points: none")
         self.focus.setToolTip("Where the camera focused (P)" if points else
-                              "This photo does not say where the camera focused; Canon RAW files usually do")
+                              "This photo does not say where the camera focused. Canon RAW files do, and Nikon "
+                              "files from mirrorless cameras or live view")
 
 
 class SettingsDialog(QDialog):

@@ -424,3 +424,49 @@ def test_rename_while_sorting(tmp_path):
     files = {k: Path(v) for k, v in res.placed.items() if "scan" not in k}
     done, errors = rename(files, "{year}{month}{day}_{nr}", {k: Path(k).stem for k in files})
     assert not errors and sorted(f.name for f in done.values()) == [f"20260627_0{i}.JPG" for i in range(4)]
+
+
+def nikon_file(path, version=b"0400", af=(8256, 5504, 6192, 1376, 400, 600), turn=1, contrast=1, jpeg=b""):
+    """The parts of a NEF that matter here: IFD0 (orientation, a JPEG preview), the Exif IFD and a Nikon maker
+    note (its own big-endian TIFF) with AFInfo2."""
+    import struct
+    at = {b"0100": 0x10, b"0101": 0x10, b"0300": 0x2A, b"0400": 0x3E}[version]
+    info = bytearray(at + 16)
+    info[:4], info[4] = version, contrast
+    struct.pack_into(">6H", info, at, *af)
+    ifd = lambda o, *tags: struct.pack(o + "H", len(tags)) + b"".join(struct.pack(o + "HHII", *t) for t in tags) + bytes(4)
+    note_ifd = ifd(">", (0xB7, 7, len(info), 8 + 18))
+    note = b"Nikon\0\x02\x10\0\0" + b"MM\0*" + struct.pack(">I", 8) + note_ifd + bytes(info)
+    # little-endian outer file: header 8, IFD0 (4 tags) at 8, Exif IFD after it, then the maker note, then the JPEG
+    ifd0_len, exif_len = 2 + 12 * 4 + 4, 2 + 12 + 4
+    exif_at = 8 + ifd0_len
+    note_at = exif_at + exif_len
+    jpeg_at = note_at + len(note)
+    head = b"II*\0" + struct.pack("<I", 8)
+    if0 = ifd("<", (0x0112, 3, 1, turn), (0x0201, 4, 1, jpeg_at), (0x0202, 4, 1, len(jpeg)), (0x8769, 4, 1, exif_at))
+    path.write_bytes(head + if0 + ifd("<", (0x927C, 7, len(note), note_at)) + note + jpeg)
+    return path
+
+
+def test_nikon(tmp_path):
+    import io
+
+    import pytest
+
+    from raw_sorter import exif
+    from raw_sorter.focus import focus_points
+    from raw_sorter.loader import load_preview
+    # Z 8 / Z 9 (AFInfo2 0400), Z 6 / Z 7 (0300), DSLR live view (0100); the focus area at 75% across, 25% down
+    for v in (b"0400", b"0300", b"0100"):
+        assert focus_points(str(nikon_file(tmp_path / f"{v.decode()}.nef", v))) == (
+            pytest.approx((0.75, 0.25, 400 / 8256, 600 / 5504)),)
+    x, y, _, _ = focus_points(str(nikon_file(tmp_path / "upright.nef", turn=6)))[0]
+    assert (x, y) == (pytest.approx(0.75), pytest.approx(0.75))
+    assert focus_points(str(nikon_file(tmp_path / "viewfinder.nef", b"0100", contrast=0))) == ()   # DSLR viewfinder
+    assert focus_points(str(nikon_file(tmp_path / "junk.nef", af=(0, 0, 0, 0, 0, 0)))) == ()
+    # a NEF the RAW library cannot read (e.g. High Efficiency): the embedded full-size JPEG is used
+    buf = io.BytesIO()
+    Image.new("RGB", (1200, 800), (200, 30, 30)).save(buf, "JPEG")
+    img = load_preview(nikon_file(tmp_path / "he.nef", jpeg=buf.getvalue()))
+    assert img.size == (1200, 800) and img.getpixel((600, 400))[0] > 150
+    assert exif.model_name("NIKON CORPORATION", "NIKON Z 8") == "Z 8"
