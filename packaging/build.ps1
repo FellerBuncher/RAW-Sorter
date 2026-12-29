@@ -5,6 +5,9 @@ Set-Location (Split-Path $PSScriptRoot)
 $version = python -c "import raw_sorter; print(raw_sorter.__version__)"
 if ($LASTEXITCODE) { throw "Install the app first: python -m pip install -e .[dev]" }
 
+python packaging\make_icon.py packaging\icon.ico
+if ($LASTEXITCODE) { throw "Could not draw the icon" }
+
 python -m PyInstaller --noconfirm --clean --windowed --name RAWSorter --icon packaging/icon.ico `
     --collect-all rawpy --collect-data cv2 --add-data "raw_sorter/models:raw_sorter/models" packaging/launcher.py
 if ($LASTEXITCODE) { throw "PyInstaller failed" }

@@ -8,11 +8,11 @@ from pathlib import Path
 
 from PIL import Image
 from PySide6.QtCore import (QAbstractListModel, QItemSelectionModel, QModelIndex, QObject, QRunnable, QSettings,
-                            QSize, QSortFilterProxyModel, Qt, QThread, QThreadPool, QTimer, QUrl, Signal)
+                            QSortFilterProxyModel, Qt, QThread, QThreadPool, QTimer, QUrl, Signal)
 from PySide6.QtGui import QDesktopServices, QImage, QKeySequence, QPixmap, QShortcut
-from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QFileDialog, QListView,
-                               QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QProgressBar, QPushButton,
-                               QSizePolicy, QSlider, QSplitter, QStackedWidget, QToolBar, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QListView,
+                               QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QProgressBar, QPushButton,
+                               QSlider, QSplitter, QStackedWidget, QToolButton, QVBoxLayout, QWidget)
 
 from .. import __version__, developer, updater
 from ..analyze import Analysis, analyze_many, default_workers
@@ -250,11 +250,18 @@ class MainWindow(QMainWindow):
         self.model, self.proxy = Photos(self), Filter(self)
         self.proxy.setSourceModel(self.model)
         self.proxy.sort(0)
-        self._toolbar()
+        bar, centre = self._toolbar(), QWidget()
         self._body()
+        box = QVBoxLayout(centre)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(0)
+        box.addWidget(bar)
+        box.addWidget(self.stack, 1)
+        self.setCentralWidget(centre)
         self.status, self.progress = label("Ready"), QProgressBar()
         self.progress.setFixedSize(220, 6)
         self.progress.hide()
+        self.statusBar().setSizeGripEnabled(False)
         self.statusBar().addWidget(self.status, 1)
         self.statusBar().addPermanentWidget(self.progress)
         self.update_btn = self._button("", self.update_now, primary=True)
@@ -262,7 +269,7 @@ class MainWindow(QMainWindow):
         self.release: updater.Release | None = None
         self.jobs: list[Job] = []
         self.statusBar().addPermanentWidget(self.update_btn)
-        self.statusBar().addPermanentWidget(label(f"v{__version__} · photos stay on your PC"))
+        self.statusBar().addPermanentWidget(label("Photos stay on your PC"))
         for key, fn in [(str(n), lambda n=n: self.rate(n)) for n in range(1, 6)] + [
                 ("X", lambda: self.rate(UNSHARP)), ("0", lambda: self.rate(None)), ("Space", self.accept),
                 ("Ctrl+Z", self.undo), ("Ctrl+O", self.choose_folder), ("Right", lambda: self.step(1)),
@@ -285,40 +292,36 @@ class MainWindow(QMainWindow):
         self.update_side()
 
     # ------------------------------------------------------------------ layout
-    def _toolbar(self) -> None:
-        tb = QToolBar("Main", self)
-        tb.setMovable(False)
-        tb.setIconSize(QSize(18, 18))
-        self.addToolBar(tb)
-        tb.addWidget(label(f"<span style='font-size:13pt;font-weight:600'><span style='color:{theme.ACCENT}'>★</span> {APP}</span>"))
-        tb.addSeparator()
-        tb.addWidget(self._button("Open folder…", self.choose_folder))
-        self.recursive = QCheckBox("Sub-folders")
-        self.jpeg = QCheckBox("JPEG/TIFF too")
+    def _toolbar(self) -> QWidget:
+        """The bar at the top, laid out like the one of RAW Developer."""
+        folder = QToolButton(text="Open folder…")
+        folder.setToolTip("Open a folder with photos (Ctrl+O)")
+        folder.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
+        folder.clicked.connect(self.choose_folder)
+        menu = QMenu(folder)
+        folder.setMenu(menu)
+        self.recursive = menu.addAction("Include sub-folders")
+        self.jpeg = menu.addAction("Show JPEG and TIFF too")
         self.advance = QCheckBox("Auto-advance")
         self.advance.setToolTip("Jump to the next photo after rating")
         for box, key, default in ((self.recursive, "recursive", False), (self.jpeg, "jpeg", False),
                                   (self.advance, "advance", True)):
+            box.setCheckable(True)
             box.setChecked(self.qs.value(key, default, type=bool))
-        tb.addWidget(self.recursive)
-        tb.addWidget(self.jpeg)
-        tb.addSeparator()
-        tb.addWidget(label("Order"))
+        for option in (self.recursive, self.jpeg):
+            option.toggled.connect(lambda _: self.folder and not self.watching and self.open_folder(self.folder))
         order = QComboBox()
+        order.setToolTip("Order of the photos")
+        order.setAccessibleName("Order of the photos")
         order.addItems(["File name", "Best first", "Sharpest first"])
         order.currentIndexChanged.connect(lambda i: self.proxy.set(order=i))
-        tb.addWidget(order)
         self.size = QSlider(Qt.Orientation.Horizontal)
         self.size.setRange(120, 360)
         self.size.setFixedWidth(110)
+        self.size.setToolTip("Size of the thumbnails")
+        self.size.setAccessibleName("Size of the thumbnails")
         self.size.setValue(self.qs.value("thumb", 200, type=int))
         self.size.valueChanged.connect(lambda w: (self.delegate.set_width(w), self.grid.doItemsLayout()))
-        tb.addWidget(self.size)
-        spacer = QWidget()
-        spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-        tb.addWidget(spacer)
-        tb.addWidget(self.advance)
-        tb.addWidget(self._button("Settings", self.open_settings))
         self.open_out = self._button("Show sorted photos", self.show_output)
         self.develop_btn = self._button("Develop", self.develop)
         self.develop_btn.setToolTip("Open this folder in RAW Developer, with the same photo selected")
@@ -326,7 +329,26 @@ class MainWindow(QMainWindow):
         self.sort_btn.setToolTip("Move or copy the photos into their star folders, as suggested and corrected")
         for b in (self.open_out, self.develop_btn, self.sort_btn):
             b.setEnabled(False)
-            tb.addWidget(b)
+        bar = QWidget(objectName="TopBar")
+        bar.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        row = QHBoxLayout(bar)
+        row.setContentsMargins(12, 8, 12, 8)
+        row.setSpacing(8)
+        for w in (folder, order, self.size):
+            row.addWidget(w)
+        row.addStretch(1)
+        for w in (self.advance, self._icon("↶", "Undo (Ctrl+Z)", self.undo), self.open_out, self.develop_btn,
+                  self._icon("⚙", "Preferences (Ctrl+,)", self.open_settings), self.sort_btn):
+            row.addWidget(w)
+        return bar
+
+    @staticmethod
+    def _icon(text: str, tip: str, fn) -> QToolButton:
+        b = QToolButton(text=text)
+        b.setToolTip(tip)
+        b.setAccessibleName(tip.split(" (")[0])
+        b.clicked.connect(lambda: fn())
+        return b
 
     @staticmethod
     def _button(text, fn, primary=False) -> QPushButton:
@@ -337,7 +359,6 @@ class MainWindow(QMainWindow):
 
     def _body(self) -> None:
         self.stack = QStackedWidget()
-        self.setCentralWidget(self.stack)
         welcome = QWidget()
         wl = QVBoxLayout(welcome)
         wl.addStretch(1)
@@ -369,12 +390,13 @@ class MainWindow(QMainWindow):
         side.setMinimumWidth(210)
         side.setMaximumWidth(300)
         sl = QVBoxLayout(side)
-        sl.setContentsMargins(8, 14, 8, 14)
+        sl.setContentsMargins(0, 4, 0, 12)
         self.folder_label, self.learn_label = label("", wrap=True), label("", wrap=True)
         self.kind_list, self.kind_items = filter_list([ALL] + CATEGORIES, lambda k: self.proxy.set(kind=k))
         self.rating_list, self.rating_items = filter_list([ALL, 5, 4, 3, 2, 1, UNSHARP, REVIEW, DARK, TODO, ERRORS],
                                                           lambda k: self.proxy.set(rating=k))
-        self.rating_list.setMinimumHeight(10 * 34 + 4)   # all star rows without scrolling
+        self.rating_list.setMinimumHeight(140)
+        self.rating_list.setMaximumHeight(10 * 31 + 4)   # all star rows; the kinds get the rest
         self.who_box = QComboBox()
         self.who_box.setToolTip("Show only photos of one person or one type (F-4, Eurofighter…)")
         self.who_box.currentIndexChanged.connect(lambda i: self.proxy.set(who=self.who_box.itemData(i) or ALL))
@@ -382,16 +404,19 @@ class MainWindow(QMainWindow):
         self.learn_bar.setFixedHeight(6)
         keys = label(f"<span style='color:{theme.MUTED}'>⌨ Hover for keyboard shortcuts</span>")
         keys.setToolTip(KEYS)
-        for w, stretch in ((label("  FOLDER", "Section"), 0), (self.folder_label, 0),
-                           (label("  KIND OF PHOTO", "Section"), 0), (self.kind_list, 1),
-                           (label("  WHO / WHAT", "Section"), 0), (self.who_box, 0),
-                           (label("  RATING", "Section"), 0), (self.rating_list, 0),
-                           (label("  YOUR TASTE", "Section"), 0), (self.learn_label, 0), (self.learn_bar, 0), (keys, 0)):
+        for w, stretch in ((label("Folder", "First"), 0), (self.folder_label, 0),
+                           (label("Kind of photo", "Section"), 0), (self.kind_list, 1),
+                           (label("Who / what", "Section"), 0), (self.who_box, 0),
+                           (label("Rating", "Section"), 0), (self.rating_list, 9),
+                           (label("Your taste", "Section"), 0), (self.learn_label, 0), (self.learn_bar, 0), (keys, 0)):
             if w is self.who_box:
-                sl.addWidget(w)
+                row = QHBoxLayout()
+                row.setContentsMargins(12, 0, 12, 0)
+                row.addWidget(w)
+                sl.addLayout(row)
                 continue
-            if isinstance(w, type(keys)) and w.objectName() != "Section":
-                w.setContentsMargins(10, 0, 6, 0)
+            if isinstance(w, type(keys)) and w.objectName() not in ("Section", "First"):
+                w.setContentsMargins(12, 0, 12, 0)
             sl.addWidget(w, stretch)
 
         self.grid = QListView()
@@ -463,7 +488,7 @@ class MainWindow(QMainWindow):
         if not photos and not watch:
             self.folder = None
             QMessageBox.information(self, APP, f"No RAW files found in\n{folder}" +
-                                    ("" if self.jpeg.isChecked() else "\n\nTick “JPEG/TIFF too” for JPEG files."))
+                                    ("" if self.jpeg.isChecked() else "\n\nFor JPEG files, tick “Show JPEG and TIFF too” under the arrow of Open folder."))
             return
         self.qs.setValue("last_folder", str(folder))
         self.setWindowTitle(f"{folder.name} — {APP}" + (" (hands-free)" if watch else ""))
@@ -814,7 +839,7 @@ class MainWindow(QMainWindow):
         if t and t.ready:
             self.learn_label.setText(self.learn_label.text() + "<br><b style='color:" + theme.ACCENT + "'>Ready for "
                                      "hands-free</b>" + ("" if self.watching else f"<span style='color:{theme.MUTED}'>: "
-                                     "set an inbox in Settings</span>"))
+                                     "set an inbox in the preferences</span>"))
         self.learn_bar.setValue(pct)
         if not self.worker and not self.sorter:
             n = len(self.unsorted())

@@ -8,7 +8,7 @@ done, **Sort files** moves or copies everything into star folders per kind of
 photo. Nothing moves before you press it.
 
 Your **photos stay on your PC**: everything runs locally, no cloud, no account, no AI service. The only
-connection is the update check with GitHub, which you can turn off in *Settings → Updates*.
+connection is the update check with GitHub, which you can turn off in the preferences (⚙).
 
 ![RAW Sorter](docs/screenshot.png)
 <sub>Screenshot with synthetic test images.</sub>
@@ -28,7 +28,7 @@ code-signed: choose *More info → Run anyway*.
 repository is public). At start the app checks for a newer release; *Update to
 vX* in the status bar downloads `RAWSorter-Setup.exe`, installs it over the
 old version and restarts. Your ratings and settings stay. Turn the check off,
-or *Check now*, in *Settings → Updates*. While the repository is private the
+or check now, in the preferences (⚙). While the repository is private the
 check simply finds nothing.
 
 ## What it recognises
@@ -121,8 +121,8 @@ decides, so a great shoot can get many five-star shots.
 
 ## Using the app
 
-1. **Open folder…** or drag a folder onto the window. Tick *Sub-folders* or
-   *JPEG/TIFF too* if needed. Any camera: Canon (CR3/CR2), Nikon, Sony,
+1. **Open folder…** or drag a folder onto the window. The arrow next to
+   it has *Include sub-folders* and *Show JPEG and TIFF too*. Any camera: Canon (CR3/CR2), Nikon, Sony,
    Fujifilm, Olympus/OM, Panasonic, Pentax, Leica, Hasselblad, DNG…
 2. It analyses every photo and **suggests** a kind and 1–5 stars or Unsharp.
    Nothing is moved or copied yet.
@@ -154,11 +154,11 @@ decides, so a great shoot can get many five-star shots.
    photos (Ctrl/Shift+click) to change them all at once.
 
 **Review the sorted folder**: you can also open the destination itself (for
-example `D:\Sorted`, with *Sub-folders* ticked). Photos stay where they are,
+example `D:\Sorted`, with *Include sub-folders* ticked). Photos stay where they are,
 keep their ratings and analysis, and a correction moves them to their new
 folder. Photos you moved yourself in Explorer are recognised too.
 
-**Settings**: copy, move or only write ratings to XMP; destination folder;
+**Preferences** (⚙ or `Ctrl+,`): copy, move or only write ratings to XMP; destination folder;
 folder per kind or just star folders; *move automatically* (off by default:
 the app only suggests, you press *Sort files*);
 rating mode and spread; unsharp thresholds; forget what it learned.
@@ -170,12 +170,12 @@ Lightroom, Bridge, Capture One, darktable and digiKam read. Unsharp = −1
 ## Hands-free: it sorts, you only review
 
 Once the app has learned your taste (40 star ratings; *Your taste* in the
-sidebar then says *Ready for hands-free*), set an **inbox** in *Settings →
+sidebar then says *Ready for hands-free*), set an **inbox** in *Preferences →
 Hands-free*, for example the folder your card reader imports to. From then on
 the app opens the inbox at start, picks up new photos every 20 seconds,
 analyses and rates them, and shows only **Needs review**: the photos it was
 unsure about (sharp or not was close, or the kind is a guess). Correct those,
-then press *Sort files*; or turn on *move automatically* in Settings to have
+then press *Sort files*; or turn on *move automatically* in the preferences to have
 the new photos sorted right away.
 
 Without the window: `RAWSorter.exe "D:\Inbox" --watch 60` checks the folder

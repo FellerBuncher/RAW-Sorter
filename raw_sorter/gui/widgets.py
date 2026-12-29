@@ -6,14 +6,16 @@ import numpy as np
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QCompleter, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog, QFormLayout,
-    QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QProgressBar, QPushButton, QSizePolicy,
-    QSpinBox, QStyle, QStyledItemDelegate, QVBoxLayout, QWidget,
+    QHBoxLayout, QLabel, QLineEdit, QMessageBox, QProgressBar, QPushButton, QScrollArea, QSizePolicy,
+    QSpinBox, QStyle, QStyledItemDelegate, QTabWidget, QVBoxLayout, QWidget,
 )
 
+from .. import __version__
 from ..classify import CATEGORIES, LABELS
 from ..names import PERSON, TYPE, split
 from ..scoring import (UNSHARP, Settings, brighten, composition, dark_ev, effective_sharpness, exposure, profile,
                        subject_size)
+from ..store import data_dir
 from . import theme
 
 ItemRole = Qt.ItemDataRole.UserRole + 1
@@ -24,6 +26,7 @@ def label(text: str, name: str = "", wrap: bool = False) -> QLabel:
     w = QLabel(text)
     w.setObjectName(name)
     w.setWordWrap(wrap)
+    w.setIndent(0)
     return w
 
 
@@ -149,12 +152,12 @@ class PhotoDelegate(QStyledItemDelegate):
         r = QRectF(option.rect).adjusted(4, 4, -4, -4)
         sel = bool(option.state & QStyle.StateFlag.State_Selected)
         p.setPen(QPen(QColor(theme.ACCENT), 2) if sel else Qt.PenStyle.NoPen)
-        p.setBrush(QColor(theme.CARD_HOVER if sel or option.state & QStyle.StateFlag.State_MouseOver else theme.CARD))
-        p.drawRoundedRect(r, 8, 8)
+        p.setBrush(QColor(theme.CARD_HOVER if sel else theme.CARD if option.state & QStyle.StateFlag.State_MouseOver else theme.PANEL))
+        p.drawRoundedRect(r, 5, 5)
         img = QRectF(r.left() + 6, r.top() + 6, r.width() - 12, r.width() * 2 / 3 - 8)
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor("#111316"))
-        p.drawRoundedRect(img, 5, 5)
+        p.setBrush(QColor(theme.BG))
+        p.drawRoundedRect(img, 3, 3)
         if item.thumb is not None:
             key = (item.path, int(img.width()), item.exposure or 0)
             if key not in self.cache:
@@ -222,7 +225,7 @@ class ImageLabel(QLabel):
         self.setMinimumHeight(min_h)
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
-        self.setStyleSheet(f"background: #111316; border-radius: 8px; color: {theme.MUTED};")
+        self.setStyleSheet(f"background: {theme.BG}; border-radius: 5px; color: {theme.MUTED};")
 
     def set(self, pm: QPixmap | None, text: str = "") -> None:
         self.pm = pm
@@ -254,9 +257,10 @@ class DetailPanel(QWidget):
     def __init__(self):
         super().__init__()
         self.setObjectName("DetailPanel")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)       # otherwise the style sheet's colour is not painted
         self.setMinimumWidth(360)
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(16, 16, 16, 16)
+        lay.setContentsMargins(0, 12, 0, 12)
         self.preview, self.crop = ImageLabel(200), ImageLabel(140)
         self.clipping, self.focus = QCheckBox("Overexposure"), QCheckBox("Focus points")
         self.clipping.setToolTip("Red: burnt out, blue: solid black, in the camera's own picture (O). "
@@ -265,8 +269,8 @@ class DetailPanel(QWidget):
             check.toggled.connect(lambda _: self._render())
             check.toggled.connect(lambda _: self.marks_changed.emit(self.clipping.isChecked(), self.focus.isChecked()))
         self.focus_points = ()
-        self.title, self.subtitle = label("No photo selected", "Title"), label("", "Subtitle")
-        self.kind, self.kind_info = QComboBox(), label("", "Muted")
+        self.title, self.subtitle = label("No photo selected", "Heading"), label("", "Muted")
+        self.kind, self.kind_info = QComboBox(), label("", "Scene")
         for c in CATEGORIES:
             self.kind.addItem(LABELS[c], c)
         self.kind.setToolTip("Wrong? Pick the right kind: the app learns from it")
@@ -310,44 +314,58 @@ class DetailPanel(QWidget):
         self.reject.setToolTip("Mark as unsharp / reject (X)")
         self.reject.clicked.connect(lambda: self.rate.emit(UNSHARP))
         self.suggestion = label("", "Muted", wrap=True)
-        self.accept_btn, self.clear_btn = QPushButton("Accept suggestion"), QPushButton("Clear")
+        self.accept_btn, self.clear_btn = QPushButton("✦  Accept suggestion"), QPushButton("Clear")
+        self.accept_btn.setObjectName("Ai")
         self.accept_btn.setToolTip("Agree with the suggestion; it is learned too (Space)")
         self.accept_btn.clicked.connect(self.accept.emit)
         self.clear_btn.clicked.connect(lambda: self.rate.emit(None))
         self.bars = {}
         for key in ("Sharpness", "Exposure", "Subject size", "Composition"):
             bar = QProgressBar()
-            bar.setObjectName("Metric")
             bar.setFixedHeight(6)
             self.bars[key] = (label(key, "Muted"), bar, label(""))
         self.notes = label("", "Muted", wrap=True)
 
-        lay.addWidget(self.preview, 3)
-        lay.addLayout(self._row(self.clipping, self.focus, None))
-        for w, stretch in ((label("FOCUS CHECK · 100% CROP", "Section"), 0), (self.crop, 2),
-                           (self.title, 0), (self.subtitle, 0), (label("KIND OF PHOTO", "Section"), 0)):
-            lay.addWidget(w, stretch)
-        lay.addLayout(self._row(self.kind, self.kind_info, stretch_first=True))
-        self.who_section = label("WHO / WHAT", "Section")
-        lay.addWidget(self.who_section)
+        box = lay
+
+        def put(what, stretch: int = 0) -> None:
+            """Section titles have a line over the full width; the rest keeps its distance from the edge."""
+            row = QHBoxLayout()
+            if what.isWidgetType() and what.objectName() == "Section":
+                return box.addWidget(what)
+            row.setContentsMargins(12, 0, 12, 0)
+            row.addWidget(what) if what.isWidgetType() else row.addLayout(what)
+            box.addLayout(row, stretch)
+
+        self.who_section = label("Who / what", "Section")
+        names = []
         for type_, text in ((PERSON, "People"), (TYPE, "Type")):
             name = label(text, "Muted")
             name.setFixedWidth(50)
-            lay.addLayout(self._row(name, self.edits[type_], stretch_mid=True))
-        lay.addWidget(label("YOUR RATING", "Section"))
-        lay.addLayout(self._row(self.stars, None, self.reject))
-        lay.addWidget(self.suggestion)
-        lay.addLayout(self._row(self.accept_btn, self.clear_btn, None))
-        lay.addWidget(label("EXPOSURE", "Section"))
-        lay.addWidget(self.exp_info)
-        lay.addLayout(self._row(self.ev, self.show_fix, None, self.fix_btn, self.unfix_btn))
-        lay.addWidget(label("ANALYSIS", "Section"))
+            names.append(self._row(name, self.edits[type_], stretch_mid=True))
+        put(self.preview, 2)
+        for part in (self._row(self.clipping, self.focus, None), self.title, self.subtitle):
+            put(part)
+        panels, scroll = QWidget(objectName="Panels"), QScrollArea()     # the photo stays, the rest scrolls on a small screen
+        scroll.setWidget(panels)
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        lay.addWidget(scroll, 7)
+        box = QVBoxLayout(panels)
+        box.setContentsMargins(0, 0, 0, 0)
+        put(label("Focus check at 100%", "Section"))
+        put(self.crop, 2)
+        for part in (label("Kind of photo", "Section"), self._row(self.kind, self.kind_info, stretch_first=True), self.who_section, *names,
+                     label("Your rating", "Section"), self._row(self.stars, None, self.reject), self.suggestion,
+                     self._row(self.accept_btn, self.clear_btn, stretch_first=True), label("Exposure", "Section"), self.exp_info,
+                     self._row(self.ev, self.show_fix, None, self.fix_btn, self.unfix_btn), label("Analysis", "Section")):
+            put(part)
         for name, bar, value in self.bars.values():
             name.setFixedWidth(92)
             value.setFixedWidth(40)
             value.setAlignment(Qt.AlignmentFlag.AlignRight)
-            lay.addLayout(self._row(name, bar, value, stretch_mid=True))
-        lay.addWidget(self.notes)
+            put(self._row(name, bar, value, stretch_mid=True))
+        put(self.notes)
         self.show_item(None, 1.0)
 
     @staticmethod
@@ -365,7 +383,7 @@ class DetailPanel(QWidget):
         self.fix_btn.setText(f"Correct {n} photos" if n > 1 else "Correct")
         self.fix_btn.setToolTip(self.fix_btn.toolTip() if n <= 1 else
                                 "Give every selected dark photo its own suggested correction")
-        self.who_section.setText(f"WHO / WHAT · {n} PHOTOS SELECTED" if n > 1 else "WHO / WHAT")
+        self.who_section.setText(f"Who / what  ·  {n} photos selected" if n > 1 else "Who / what")
 
     def set_completions(self, people: list[str], types: list[str]) -> None:
         for type_, names in ((PERSON, people), (TYPE, types)):
@@ -478,17 +496,31 @@ class DetailPanel(QWidget):
 
 
 class SettingsDialog(QDialog):
-    """Sorting, rating and learning settings in one place."""
+    """The preferences, in tabs like those of RAW Developer."""
 
     def __init__(self, s: Settings, default_output: str, label_count: int, readiness: str = "", parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Settings")
+        self.setWindowTitle("Preferences")
         self.setMinimumWidth(620)
         self.reset_requested = False
-        lay = QVBoxLayout(self)
+        tabs = QTabWidget()
 
-        box = QGroupBox("Sorting")
-        form = QFormLayout(box)
+        def page(title: str) -> QWidget:
+            tabs.addTab(widget := QWidget(), title)
+            return widget
+
+
+        box = QVBoxLayout(page("General"))
+        self.updates = QCheckBox("Check for a new version at start")
+        self.updates.setChecked(s.check_updates)
+        self.check_now = QPushButton("Check for updates now")
+        for w in (self.updates, label("New versions come from GitHub. The app asks before it installs one.", "Muted", wrap=True), self.check_now,
+                  label("The accent colour and background follow the ones you choose in RAW Developer.", "Muted", wrap=True),
+                  label(f"RAW Sorter {__version__} · your ratings are kept in {data_dir()}", "Muted", wrap=True)):
+            box.addWidget(w)
+        box.addStretch()
+
+        form = QFormLayout(page("Sorting"))
         self.auto = QCheckBox("Move/copy files automatically (off: only suggest, you press Sort files)")
         self.auto.setChecked(s.auto_move)
         form.addRow(self.auto)
@@ -512,10 +544,8 @@ class SettingsDialog(QDialog):
         self.xmp.setChecked(s.write_xmp)
         form.addRow(self.group)
         form.addRow(self.xmp)
-        lay.addWidget(box)
 
-        box = QGroupBox("Rating")
-        form = QFormLayout(box)
+        form = QFormLayout(page("Rating"))
         self.mode = QComboBox()
         for text, key in (("Automatic: spread per folder until it knows your taste", "auto"),
                           ("Always spread over 1-5 stars per folder", "relative"),
@@ -544,18 +574,15 @@ class SettingsDialog(QDialog):
         self.rel.setToolTip("Unsharp below this fraction of the sharpest shots of the same kind")
         form.addRow("Minimum sharpness", self.blur)
         form.addRow("Relative to best shots", self.rel)
-        lay.addWidget(box)
 
-        box = QGroupBox("Learning")
-        bl = QVBoxLayout(box)
-        bl.addWidget(label(f"Learned from {label_count} of your ratings, stored only on this PC.", wrap=True))
-        reset = QPushButton("Forget my ratings and start over…")
+        box = QVBoxLayout(page("Your taste"))
+        box.addWidget(label(f"Learned from {label_count} of your ratings, stored only on this PC.", wrap=True))
+        reset = QPushButton("Forget what it learned…")
         reset.clicked.connect(self._reset)
-        bl.addWidget(reset, alignment=Qt.AlignmentFlag.AlignLeft)
-        lay.addWidget(box)
+        box.addWidget(reset)
+        box.addStretch()
 
-        box = QGroupBox("Hands-free")
-        form = QFormLayout(box)
+        form = QFormLayout(page("Hands-free"))
         self.hands_free = QCheckBox("Run hands-free: rate new photos in the inbox as they arrive, I only review")
         self.hands_free.setChecked(s.hands_free)
         form.addRow(self.hands_free)
@@ -568,20 +595,16 @@ class SettingsDialog(QDialog):
         row.addWidget(browse)
         form.addRow("Inbox", row)
         form.addRow("", label(readiness))
-        lay.addWidget(box)
 
-        box = QGroupBox("Updates")
-        bl = QHBoxLayout(box)
-        self.updates = QCheckBox("Check GitHub for a new version at start")
-        self.updates.setChecked(s.check_updates)
-        bl.addWidget(self.updates, 1)
-        self.check_now = QPushButton("Check now")
-        bl.addWidget(self.check_now)
-        lay.addWidget(box)
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self._accept)
         buttons.rejected.connect(self.reject)
-        lay.addWidget(buttons)
+        for i in range(tabs.count()):
+            tabs.widget(i).layout().setContentsMargins(16, 16, 16, 16)
+            tabs.widget(i).layout().setSpacing(10)
+        box = QVBoxLayout(self)
+        box.addWidget(tabs)
+        box.addWidget(buttons)
 
     def _reset(self) -> None:
         self.reset_requested = QMessageBox.question(

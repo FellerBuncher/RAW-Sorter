@@ -396,3 +396,50 @@ def test_develop_opens_the_same_folder_and_photo(tmp_path, photo_factory, monkey
     win.develop_btn.click()
     assert opened == [developer.PAGE] and len(started) == 2
     win.close()
+
+
+def test_looks_like_raw_developer(monkeypatch, tmp_path):
+    """The colours follow the choice in RAW Developer; without it, or with nonsense, the usual ones are used."""
+    from raw_sorter.gui import theme
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setenv("RAW_DEVELOPER_HOME", str(tmp_path))
+    for text, accent, background in (('{"accent": "#4c9dff", "background": "grey"}', "#4c9dff", "#2b2b2b"),
+                                     ('{"accent": "nonsense", "background": 5}', theme.GOLD, "#141518"),
+                                     ("[]", theme.GOLD, "#141518")):
+        (tmp_path / "settings.json").write_text(text)
+        theme.apply_theme(app)
+        assert (theme.ACCENT, theme.BG) == (accent, background)
+
+
+def test_preferences(tmp_path):
+    from raw_sorter.gui.widgets import SettingsDialog
+    from raw_sorter.scoring import Settings
+    app = QApplication.instance() or QApplication([])
+    dialog = SettingsDialog(Settings(), "out", 3)
+    dialog.updates.setChecked(False)
+    dialog.xmp.setChecked(False)
+    dialog.watch.setText("inbox")
+    changed = Settings()
+    dialog.apply_to(changed)
+    assert not changed.check_updates and not changed.write_xmp and changed.watch_folder == "inbox"
+    assert changed.distribution == Settings().distribution
+
+
+def test_file_types_apply_at_once(tmp_path, photo_factory):
+    from raw_sorter.gui.app import MainWindow
+    for i in range(2):
+        photo_factory(i).save(tmp_path / f"IMG_{i}.jpg")
+    (tmp_path / "more").mkdir()
+    photo_factory(3).save(tmp_path / "more" / "IMG_3.jpg")
+    app = QApplication.instance() or QApplication([])
+    win = MainWindow()
+    win.jpeg.setChecked(True)
+    win.recursive.setChecked(False)
+    win.open_folder(tmp_path)
+    wait(lambda: win.worker is None)
+    assert len(win.model.items) == 2
+    win.recursive.setChecked(True)
+    wait(lambda: win.worker is None)
+    assert len(win.model.items) == 3
+    win.recursive.setChecked(False)
+    win.close()
