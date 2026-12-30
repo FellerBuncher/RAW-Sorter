@@ -47,6 +47,16 @@ A bundled image-recognition model (MobileNetV2) and a face detector run
 locally; colour and brightness cues add what they can't see (black & white,
 night shots, a tiny jet on a big sky).
 
+## RAW files without an export
+
+Did you let RAW Developer export a whole folder automatically, and delete the results you did not like? **Develop ▾ → RAW files
+without an export** (`C`) compares the folder with RAW files with the folder with exported JPEGs and TIFFs, with or without
+sub-folders, and shows the RAW files that have no export. **Copy** or **Move** them (all, or those you select) to another folder, and
+RAW Developer opens them so you can adjust them by hand. It learns from what you change.
+
+Photos are matched by name and by the moment they were taken, so numbers that return on another card, and
+names with something added, are no problem. Sub-folders, XMP files and camera JPEGs go along, and nothing is overwritten.
+
 ## Who and what: people and aircraft types
 
 Type names in the **Who / what** fields of the detail panel:
@@ -187,6 +197,7 @@ decides, so a great shoot can get many five-star shots.
    | `O` / `P` | show overexposure / focus points |
    | `F`, `F11` or `Enter` | full screen, there `Z` is 100% and `Esc` goes back |
    | `D` / `Shift+D` | develop these photos / the whole folder in RAW Developer |
+   | `C` | find the RAW files without an export |
    | `Ctrl+O` / `Ctrl+,` | open a folder / preferences |
 
    RAW Developer uses the same keys for the same things.
@@ -266,7 +277,7 @@ powershell -ExecutionPolicy Bypass -File packaging\build.ps1   # dist\RAWSorter-
 `raw_sorter/`: `loader.py` (finding files, RAW previews) · `analyze.py`
 (measurements) · `classify.py` (kind of photo) · `scoring.py` (rules,
 composition, combining) · `learning.py` (learned models) · `store.py` (local
-database) · `organizer.py` (folders, XMP) · `cli.py` · `gui/` (PySide6 app).
+database) · `organizer.py` (folders, XMP) · `compare.py` (RAW files without an export) · `cli.py` · `gui/` (PySide6 app).
 `packaging/` builds the installer; GitHub Actions tests every push, builds
 `RAWSorter-Setup.exe`, installs it, sorts test photos with it and uninstalls
 it again. Pushing a `v*` tag publishes a release.

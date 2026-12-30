@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import QPointF, QRectF, QSize, QStringListModel, Qt, QTimer, Signal
 import numpy as np
+from PIL import Image
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QCompleter, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog, QFormLayout,
@@ -28,6 +29,11 @@ def label(text: str, name: str = "", wrap: bool = False) -> QLabel:
     w.setWordWrap(wrap)
     w.setIndent(0)
     return w
+
+
+def qimage(img: Image.Image) -> QImage:
+    img = img.convert("RGB")
+    return QImage(img.tobytes(), img.width, img.height, 3 * img.width, QImage.Format.Format_RGB888).copy()
 
 
 def pixels(pm: QPixmap) -> np.ndarray:

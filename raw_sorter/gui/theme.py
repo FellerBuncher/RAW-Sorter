@@ -1,14 +1,13 @@
 """The look of the app: the same as RAW Developer, whose choice of colours it follows."""
 from __future__ import annotations
 
-import json
 import math
-import os
-from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QIcon, QLinearGradient, QPainter, QPainterPath, QPalette, QPixmap
 from PySide6.QtWidgets import QApplication
+
+from ..developer import settings
 
 BACKGROUNDS = {      # window, panel, card, hover, border
     "dark": ("#141518", "#1b1d21", "#24272d", "#2e323a", "#31353d"),
@@ -95,12 +94,8 @@ QSplitter::handle {{ background: {BORDER}; }}
 
 def _chosen() -> tuple[str, str]:
     """The accent colour and background picked in RAW Developer, if it is there."""
-    home = os.environ.get("RAW_DEVELOPER_HOME") or Path(os.environ.get("LOCALAPPDATA", "")) / "RAWDeveloper"
-    try:
-        settings = json.loads((Path(home) / "settings.json").read_text("utf-8"))
-        return str(settings.get("accent", GOLD)), str(settings.get("background", "dark"))
-    except (OSError, ValueError, AttributeError):
-        return GOLD, "dark"
+    found = settings()
+    return str(found.get("accent", GOLD)), str(found.get("background", "dark"))
 
 
 def apply_theme(app: QApplication) -> None:

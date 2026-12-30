@@ -517,3 +517,44 @@ def test_detail_panel_at_any_size():
         panel.exp_info.setText("text " * (n % 31))
         app.processEvents()
     panel.close()
+
+
+def test_compare_with_the_exports(monkeypatch, tmp_path):
+    import json
+    from raw_sorter import developer
+    from raw_sorter.gui import app as gui
+    from raw_sorter.gui.compare import CompareDialog
+    from test_core import shot_with_exif
+
+    raw, out = tmp_path / "raw", tmp_path / "out"
+    (raw / "Day 2").mkdir(parents=True)
+    out.mkdir()
+    for i, name in enumerate(("IMG_1", "IMG_2", "Day 2/IMG_3")):
+        shot_with_exif(raw / f"{name}.cr2", when=f"2026:06:27 10:04:0{i}", seed=i, kind="tiff")
+    shot_with_exif(out / "IMG_1.jpg", when="2026:06:27 10:04:00")
+    home = tmp_path / "developer"
+    home.mkdir()
+    monkeypatch.setenv("RAW_DEVELOPER_HOME", str(home))
+    assert developer.last_export() == (None, None)
+    (home / "settings.json").write_text(json.dumps({"auto": {"source": str(raw), "output": str(out)}}))
+    QApplication.instance() or QApplication([])
+    win = gui.MainWindow()
+    started = []
+    monkeypatch.setattr(win, "_start_developer", lambda *a: started.append(a))
+    monkeypatch.setattr(gui.QMessageBox, "question", lambda *a, **k: gui.QMessageBox.StandardButton.Yes)
+
+    def use(dialog):                                                       # it knows both folders and compares at once
+        assert (dialog.raw.text(), dialog.out.text()) == (str(raw), str(out)) and dialog.deep.isChecked()
+        wait(lambda: not dialog.busy)
+        assert [dialog.list.item(i).text() for i in range(dialog.list.count())] == ["IMG_3.cr2", "IMG_2.cr2"]
+        assert dialog.result.text().startswith("2 of 3") and dialog.target.text() == str(tmp_path / "raw - to adjust")
+        dialog.move.click()
+        wait(lambda: not dialog.busy)
+
+    monkeypatch.setattr(CompareDialog, "exec", use)
+    win.compare_exports()
+    todo = tmp_path / "raw - to adjust"
+    assert sorted(p.name for p in todo.rglob("*.cr2")) == ["IMG_2.cr2", "IMG_3.cr2"] and (todo / "Day 2").is_dir()
+    assert started == [(todo, todo / "Day 2" / "IMG_3.cr2", [todo / "Day 2" / "IMG_3.cr2", todo / "IMG_2.cr2"])]
+    assert win.store.placements()[str(raw / "IMG_2.cr2")] == str(todo / "IMG_2.cr2")      # RAW Developer finds the edits with this
+    win.close()

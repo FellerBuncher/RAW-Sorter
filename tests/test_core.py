@@ -479,3 +479,42 @@ def test_remembers_every_place(tmp_path):
         store.save_placements({"IMG_1.CR2": dest})
     assert store.placements() == {"IMG_1.CR2": "c.cr2"}
     assert [d for _, d in store.q("SELECT path, dest FROM trail ORDER BY rowid")] == ["a.cr2", "b.cr2"]
+
+
+def test_raw_files_without_an_export(tmp_path):
+    from raw_sorter import compare
+    raw, out = tmp_path / "raw", tmp_path / "out"
+    for folder in (raw / "Day 2", out / "Day 2"):
+        folder.mkdir(parents=True)
+    second = iter(range(10, 60))
+    def shot(path, when=None):
+        return shot_with_exif(path, when=when or f"2026:06:27 10:04:{next(second)}", kind="tiff" if path.suffix == ".cr2" else "jpeg")
+    times = {}
+    for name in ("IMG_1", "IMG_2", "IMG_3", "IMG_30", "Day 2/IMG_1", "Day 2/IMG_4"):
+        times[name] = f"2026:06:27 10:05:{len(times):02d}"
+        shot(raw / f"{name}.cr2", times[name])
+    shot(raw / "IMG_2.jpg", times["IMG_2"])                                # the camera's own JPEG is not an export
+    names = lambda deep=True, o=out: [p.relative_to(raw).as_posix()[:-4] for p in compare.missing(raw, o, deep)[0]]
+    assert len(names()) == 6 and names(o=raw) == names()
+    shot(out / "Day 2" / "IMG_1.jpg", times["Day 2/IMG_1"])                 # the same name in two folders
+    shot(out / "IMG_30-2.jpg", times["IMG_30"])                            # with a number; and not IMG_3
+    assert names() == ["Day 2/IMG_4", "IMG_1", "IMG_2", "IMG_3"]
+    assert names(False) == ["IMG_1", "IMG_2", "IMG_3"]
+    shot(out / "IMG_3.jpg", "2025:01:01 09:00:00")                         # another photo with this number
+    assert "IMG_3" in names()
+    shot(out / "2026-06-27 IMG_3.tif", times["IMG_3"])                     # an export with another name pattern
+    shot(out / "before renaming.jpg", times["Day 2/IMG_4"])                # the RAW file was renamed since
+    assert names() == ["IMG_1", "IMG_2"]
+    flat = tmp_path / "flat"                                               # exported without sub-folders
+    flat.mkdir()
+    shot(flat / "IMG_1.jpg", times["Day 2/IMG_1"])
+    assert "IMG_1" in names(o=flat) and "Day 2/IMG_1" not in names(o=flat)
+
+    (raw / "IMG_2.xmp").write_text("mine")
+    todo, moves = tmp_path / "todo", []
+    photos = compare.missing(raw, out)[0]
+    for _ in range(2):                                                     # the second time everything is there already
+        done, errors = compare.collect(photos, raw, todo, False)
+        assert not errors and sorted(p.name.lower() for p in todo.iterdir()) == ["img_1.cr2", "img_2.cr2", "img_2.jpg", "img_2.xmp"]
+    done, errors = compare.collect([raw / "Day 2" / "IMG_4.cr2"], raw, todo, True, record=lambda a, b: moves.append((a, b)))
+    assert (todo / "Day 2" / "IMG_4.cr2").exists() and not (raw / "Day 2" / "IMG_4.cr2").exists() and len(moves) == 1

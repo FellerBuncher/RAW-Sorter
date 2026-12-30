@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "raw-sorter"
-version = "1.6.1"
+version = "1.7.0"
 description = "Recognise, rate and sort RAW photos (airshow, wildlife, landscape, portrait, sport...) into 1-5 star folders and an Unsharp folder, learning your taste."
 readme = "README.md"
 requires-python = ">=3.10"

@@ -25,13 +25,14 @@ from ..names import PERSON, TYPE
 from ..scoring import UNSHARP, Prediction, Rater, brighten, dark_ev, needs_review, references, scene_features
 from ..store import Store
 from . import theme
-from .widgets import CountDelegate, CountRole, DetailPanel, ItemRole, PhotoDelegate, SettingsDialog, Viewer, label
+from .compare import CompareDialog
+from .widgets import CountDelegate, CountRole, DetailPanel, ItemRole, PhotoDelegate, SettingsDialog, Viewer, label, qimage
 
 APP = "RAW Sorter"
 ALL, REVIEW, DARK, TODO, ERRORS = "all", "review", "dark", "todo", "errors"
 KEYS = ("<b>1–5</b> rate · <b>X</b> unsharp · <b>Space</b> accept · <b>0</b> clear · <b>Ctrl+Z</b> undo · "
         "<b>← →</b> browse · <b>double-click</b> / <b>F</b> full screen · <b>Z</b> 100% there · "
-        "<b>O</b> overexposure · <b>P</b> focus points · <b>D</b> develop these photos · <b>Shift+D</b> the folder<br><b>Ctrl/Shift+click</b>, <b>Ctrl+A</b>: select several, then rate, set the kind or "
+        "<b>O</b> overexposure · <b>P</b> focus points · <b>D</b> develop these photos · <b>Shift+D</b> the folder · <b>C</b> compare with the exports<br><b>Ctrl/Shift+click</b>, <b>Ctrl+A</b>: select several, then rate, set the kind or "
         "name them all at once")
 
 
@@ -116,11 +117,6 @@ class Filter(QSortFilterProxyModel):
         if self.order == 2:
             return a.analysis.sharpness > b.analysis.sharpness
         return a.name.lower() < b.name.lower()
-
-
-def qimage(img: Image.Image) -> QImage:
-    img = img.convert("RGB")
-    return QImage(img.tobytes(), img.width, img.height, 3 * img.width, QImage.Format.Format_RGB888).copy()
 
 
 class Analyser(QThread):
@@ -277,7 +273,8 @@ class MainWindow(QMainWindow):
                 ("P", self.detail.focus.click), ("F", self.full_screen), ("Return", self.full_screen),
                 ("F11", self.full_screen), ("PgUp", lambda: self.step(-1)), ("PgDown", lambda: self.step(1)),
                 ("Ctrl+,", self.open_settings), ("D", lambda: self.develop_btn.isEnabled() and self.develop(False)),
-                ("Shift+D", lambda: self.develop_btn.isEnabled() and self.develop(True))]:
+                ("Shift+D", lambda: self.develop_btn.isEnabled() and self.develop(True)),
+                ("C", self.compare_exports)]:
             QShortcut(QKeySequence(key), self).activated.connect(fn)
         self.viewer: Viewer | None = None
         self.full_token, self.full_key, self.full_pm = 0, None, None
@@ -304,6 +301,8 @@ class MainWindow(QMainWindow):
         folder.setMenu(menu)
         self.recursive = menu.addAction("Include sub-folders")
         self.jpeg = menu.addAction("Show JPEG and TIFF too")
+        menu.addSeparator()
+        menu.addAction("RAW files without an export…", self.compare_exports)
         self.advance = QCheckBox("Auto-advance")
         self.advance.setToolTip("Jump to the next photo after rating")
         for box, key, default in ((self.recursive, "recursive", False), (self.jpeg, "jpeg", False),
@@ -333,6 +332,8 @@ class MainWindow(QMainWindow):
         self.develop_btn.setMenu(menu)
         self.develop_photos = menu.addAction("This photo", lambda: self.develop(False))
         self.develop_folder = menu.addAction("The whole folder", lambda: self.develop(True))
+        menu.addSeparator()
+        menu.addAction("RAW files without an export…", self.compare_exports)
         self.rename_btn = self._button("Rename files", self.rename_files)
         self.rename_btn.setToolTip("Name the photos after when they were taken (the format is in the preferences); "
                                    "with several selected, only those")
@@ -671,16 +672,27 @@ class MainWindow(QMainWindow):
         item = self.current()
         photo = Path(self.place(item)) if item else None
         photo = photo if photo and photo.exists() else None
-        if not whole_folder and not places:
-            return
+        if whole_folder:
+            self._start_developer(photo.parent if photo else self.folder, photo)
+        elif places:
+            photo = photo if photo in places else places[0]
+            self._start_developer(Path(os.path.commonpath([p.parent for p in places])), photo, places)
+
+    def compare_exports(self) -> None:
+        """Find the RAW files whose export is missing or was thrown away, and go on with those by hand."""
+        dialog = CompareDialog(self.folder, self.recursive.isChecked(), self._job,
+                               lambda photo, place: self.store.save_placements({photo: place}), self)
+        dialog.exec()
+        if dialog.moved and self.folder and not self.watching:
+            self.open_folder(self.folder)
+        if dialog.develop:
+            self._start_developer(Path(dialog.target.text().strip()), dialog.develop[0], dialog.develop)
+
+    def _start_developer(self, folder: Path, photo: Path | None, only: list[Path] | None = None) -> None:
         exe = developer.find()
         if exe:
             try:
-                if whole_folder:
-                    developer.start(exe, photo.parent if photo else self.folder, photo)
-                else:
-                    photo = photo if photo in places else places[0]
-                    developer.start(exe, photo.parent, photo, places)
+                developer.start(exe, folder, photo, only)
                 self.status.setText("Opening RAW Developer…")
             except OSError as exc:
                 QMessageBox.warning(self, APP, f"RAW Developer could not be started:\n{exc}")
@@ -1149,6 +1161,8 @@ class MainWindow(QMainWindow):
                            ("advance", self.advance.isChecked())):
             self.qs.setValue(key, value)
         self.pool.waitForDone(3000)
+        for job in list(self.jobs):
+            job.wait(5000)
         super().closeEvent(e)
 
 
