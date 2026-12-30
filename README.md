@@ -285,4 +285,4 @@ it again. Pushing a `v*` tag publishes a release.
 The bundled model (`raw_sorter/models/mobilenetv2-12.onnx`) comes from the
 [ONNX Model Zoo](https://github.com/onnx/models) under the Apache 2.0 licence.
 
-License: MIT
+Free to use, but not to change: see [LICENSE](LICENSE). Parts made by others keep their own licences.
