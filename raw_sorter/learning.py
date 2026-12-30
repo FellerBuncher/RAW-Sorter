@@ -14,6 +14,7 @@ from typing import Iterable, Sequence
 
 import numpy as np
 
+from . import safe
 from .classify import CATEGORIES, N_FEATURES
 from .scoring import FEATURE_VERSION, N_BASE, UNSHARP
 
@@ -68,7 +69,7 @@ def sigmoid(v: float) -> float:
 
 
 def _save(path: Path, data: dict) -> None:
-    path.write_text(json.dumps(data), encoding="utf-8")
+    safe.write_text(path, json.dumps(data))
 
 
 def _load(path: Path) -> dict | None:

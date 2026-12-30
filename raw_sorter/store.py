@@ -8,12 +8,12 @@ from __future__ import annotations
 
 import json
 import os
-import sqlite3
 import threading
 import time
 from pathlib import Path
 from typing import Iterable
 
+from . import safe
 from .analyze import VERSION, Analysis
 from .learning import KindModel, TasteModel
 from .names import PERSON, NameModel, assign_faces
@@ -52,9 +52,8 @@ class Store:
     def __init__(self, folder: Path | None = None):
         self.folder = folder or data_dir()
         self.folder.mkdir(parents=True, exist_ok=True)
-        self._db = sqlite3.connect(self.folder / "store.db", check_same_thread=False)
+        self._db = safe.database(self.folder / "store.db", SCHEMA)
         self._lock = threading.RLock()       # used from the GUI and the analysis thread
-        self._db.executescript(SCHEMA)
         self._rev: dict[str, str] | None = None
         self._moved: dict[tuple, str] | None = None
 
@@ -204,4 +203,4 @@ class Store:
             return Settings()
 
     def save_settings(self, s: Settings) -> None:
-        (self.folder / "settings.json").write_text(json.dumps(s.to_dict(), indent=1), "utf-8")
+        safe.write_text(self.folder / "settings.json", json.dumps(s.to_dict(), indent=1))

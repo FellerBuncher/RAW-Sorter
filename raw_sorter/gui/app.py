@@ -14,12 +14,12 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
                                QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QProgressBar, QPushButton,
                                QSlider, QSplitter, QStackedWidget, QToolButton, QVBoxLayout, QWidget)
 
-from .. import __version__, developer, exif, updater
+from .. import __version__, developer, exif, safe, updater
 from ..analyze import Analysis, analyze_many, default_workers
 from ..classify import CATEGORIES, LABELS
 from ..focus import focus_points
 from ..loader import find_photos, load_preview
-from ..organizer import FOLDERS, rename, sync, target_folder, up_to_date
+from ..organizer import FOLDERS, SyncResult, rename, sync, target_folder, up_to_date
 from ..learning import FULL_AT
 from ..names import PERSON, TYPE
 from ..scoring import UNSHARP, Prediction, Rater, brighten, dark_ev, needs_review, references, scene_features
@@ -139,7 +139,11 @@ class Sorter(QThread):
         self.args, self.kw = args, kw
 
     def run(self) -> None:
-        self.done.emit(sync(*self.args, **self.kw))
+        try:
+            result = sync(*self.args, **self.kw)
+        except Exception as exc:  # noqa: BLE001  (the window waits for an answer)
+            result = SyncResult(placed=dict(self.args[2]), errors=[str(exc)])
+        self.done.emit(result)
 
 
 class Job(QThread):
@@ -215,6 +219,8 @@ def filter_list(keys, on_pick) -> tuple[QListWidget, dict]:
 
 
 class MainWindow(QMainWindow):
+    trouble = Signal(str)               # something unexpected, from any thread
+
     def __init__(self, store: Store | None = None):
         super().__init__()
         self.store = store or Store()
@@ -1172,6 +1178,8 @@ def run(argv: list[str] | None = None) -> int:
     app.setOrganizationName("RAWSorter")
     theme.apply_theme(app)
     win = MainWindow()
+    win.trouble.connect(win.status.setText)
+    safe.watch(win.store.folder, win.trouble.emit)
     win.show()
     if win.hands_free_ready():
         win.start_hands_free()

@@ -10,12 +10,11 @@ which Lightroom, Bridge, Capture One, darktable and digiKam read; unsharp = -1
 from __future__ import annotations
 
 import re
-import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Sequence
 
-from . import exif
+from . import exif, safe
 from .classify import LABELS
 from .loader import companions
 from .scoring import UNSHARP
@@ -94,7 +93,7 @@ def write_rating(photo: Path, rating: int, keyword: Sequence[str] | str | None =
     (and the exposure correction, if you made one)."""
     old = sidecars(photo)
     if not old:
-        photo.with_suffix(".xmp").write_text(xmp(rating, keyword, exposure), encoding="utf-8")
+        safe.write_text(photo.with_suffix(".xmp"), xmp(rating, keyword, exposure))
         return
     text = old[0].read_text(encoding="utf-8", errors="replace")
     if MARK in text:
@@ -103,7 +102,7 @@ def write_rating(photo: Path, rating: int, keyword: Sequence[str] | str | None =
         text = set_rating_in_xmp(text, rating)
         if exposure is not None:
             text = set_exposure_in_xmp(text, exposure)
-    old[0].write_text(text, encoding="utf-8")
+    safe.write_text(old[0], text)
 
 
 def up_to_date(photo: Path, names: Sequence[str] = (), exposure: float | None = None) -> bool:
@@ -129,7 +128,7 @@ def _same(a: Path, b: Path) -> bool:
 
 def _transfer(src: Path, folder: Path, op, stem: tuple | None = None) -> Path:
     """Copy/move a photo plus its sidecars and RAW+JPEG partner into ``folder``; ``stem`` (see exif.plan)
-    renames it, taking the next number up when the name is taken by another photo."""
+    renames it, taking the next number up when the name is taken by another photo. All of it or nothing."""
 
     def name(i: int) -> str:
         if stem:
@@ -138,16 +137,24 @@ def _transfer(src: Path, folder: Path, op, stem: tuple | None = None) -> Path:
 
     folder.mkdir(parents=True, exist_ok=True)
 
-    dest, i = folder / name(0), 0
-    while dest.exists() and not _same(dest, src):
-        i += 1
+    files, i = [src, *sidecars(src), *companions(src)], 0
+    while True:
         dest = folder / name(i)
-    if _same(dest, src):
-        return src                                  # already there under this name
-    extras = sidecars(src) + companions(src)
-    op(str(src), str(dest))
-    for e in extras:
-        op(str(e), str(dest.with_name(dest.stem + e.name[len(src.stem):])))
+        if _same(dest, src):
+            return src                              # already there under this name
+        targets = [dest, *(dest.with_name(dest.stem + e.name[len(src.stem):]) for e in files[1:])]
+        if not any(t.exists() and not _same(t, f) for f, t in zip(files, targets)):
+            break
+        i += 1
+    done = []
+    try:
+        for f, t in zip(files, targets):
+            op(f, t)
+            done.append((f, t))
+    except OSError:
+        for f, t in reversed(done):                 # back to how it was
+            safe.move(t, f) if op is safe.move else t.unlink()
+        raise
     return dest
 
 
@@ -158,7 +165,7 @@ def rename(files: dict[str, Path], pattern: str, originals: dict[str, str] | Non
     for key, stem in exif.plan(files, pattern, originals).items():
         f = files[key]
         try:
-            new = _transfer(f, f.parent, shutil.move, stem)
+            new = _transfer(f, f.parent, safe.move, stem)
         except Exception as exc:  # noqa: BLE001
             errors.append(f"{f.name}: {exc}")
             continue
@@ -211,7 +218,7 @@ def sync(items: Sequence[tuple], output: Path | None, placed: dict | None = None
                 in_output = cur is not None and cur.exists() and output in cur.resolve().parents
                 stem = stems.get(path)
                 if in_output and cur.resolve().parent == folder:
-                    if stem and (new := _transfer(cur, folder, shutil.move, stem)) != cur:   # renamed in place
+                    if stem and (new := _transfer(cur, folder, safe.move, stem)) != cur:   # renamed in place
                         cur = res.placed[path] = new
                         if record:
                             record(path, str(new))
@@ -220,14 +227,14 @@ def sync(items: Sequence[tuple], output: Path | None, placed: dict | None = None
                         write_rating(cur, rating, keyword, ev)
                     continue
                 if in_output or (cur is not None and cur.exists() and not src.exists()):
-                    dest = _transfer(cur, folder, shutil.move, stem)  # re-sort within the output
+                    dest = _transfer(cur, folder, safe.move, stem)  # re-sort within the output
                 else:
-                    dest = _transfer(src, folder, shutil.move if action == "move" else shutil.copy2, stem)
+                    dest = _transfer(src, folder, safe.move if action == "move" else safe.copy, stem)
+                res.placed[path] = str(dest)
+                if record:                                             # first of all: this is where it is now
+                    record(path, str(dest))
                 if write_xmp or ev is not None:
                     write_rating(dest, rating, keyword, ev)
-                res.placed[path] = str(dest)
-                if record:
-                    record(path, str(dest))
             res.changed += 1
         except Exception as exc:
             res.errors.append(f"{src.name}: {exc}")

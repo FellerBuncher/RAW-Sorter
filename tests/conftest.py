@@ -45,3 +45,16 @@ def photo_factory():
 @pytest.fixture(autouse=True)
 def isolated_home(tmp_path, monkeypatch):
     monkeypatch.setenv("RAW_SORTER_HOME", str(tmp_path / "home"))
+
+
+@pytest.fixture(autouse=True)
+def no_hidden_errors(monkeypatch):
+    """An error in a button, timer or thread does not stop a test by itself; this makes it fail."""
+    import sys
+    import threading
+    found = []
+    monkeypatch.setattr(sys, "excepthook", lambda kind, exc, trace: found.append(exc))
+    monkeypatch.setattr(threading, "excepthook", lambda a: found.append(a.exc_value))
+    yield
+    if found:
+        raise found[0]

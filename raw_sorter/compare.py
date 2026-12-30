@@ -3,12 +3,11 @@ from __future__ import annotations
 
 import os
 import re
-import shutil
 from collections import defaultdict
 from pathlib import Path
 from typing import Callable, Iterable
 
-from . import exif
+from . import exif, safe
 from .loader import IMAGE_EXTENSIONS, RAW_EXTENSIONS
 from .organizer import _transfer
 
@@ -92,7 +91,7 @@ def collect(photos: list[Path], raw_folder: Path, target: Path, move: bool, tell
             if not move and _identical(p, folder / p.name):              # copied before
                 done[p] = folder / p.name
             else:
-                done[p] = _transfer(p, folder, shutil.move if move else shutil.copy2)
+                done[p] = _transfer(p, folder, safe.move if move else safe.copy)
                 if move and record:
                     record(str(p), str(done[p]))
         except Exception as exc:  # noqa: BLE001  (go on with the others)

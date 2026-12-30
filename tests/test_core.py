@@ -518,3 +518,53 @@ def test_raw_files_without_an_export(tmp_path):
         assert not errors and sorted(p.name.lower() for p in todo.iterdir()) == ["img_1.cr2", "img_2.cr2", "img_2.jpg", "img_2.xmp"]
     done, errors = compare.collect([raw / "Day 2" / "IMG_4.cr2"], raw, todo, True, record=lambda a, b: moves.append((a, b)))
     assert (todo / "Day 2" / "IMG_4.cr2").exists() and not (raw / "Day 2" / "IMG_4.cr2").exists() and len(moves) == 1
+
+
+def test_all_of_a_photo_or_nothing(tmp_path):
+    import os
+    import pytest
+    from raw_sorter import organizer, safe
+    a, b = tmp_path / "a", tmp_path / "b"
+    a.mkdir()
+    b.mkdir()
+    def fill():
+        for name in ("IMG_1.CR2", "IMG_1.jpg", "IMG_1.xmp"):
+            (a / name).write_text("mine")
+    content = lambda folder: {p.name.lower(): p.read_text() for p in folder.iterdir()}
+    fill()
+    before = content(a)
+    (b / "IMG_1.jpg").write_text("another photo")                          # only the name of its JPEG is taken
+    real = safe.copy
+    def full(source, target):
+        if source.suffix == ".jpg":
+            raise OSError("the disk is full")
+        real(source, target)
+    with pytest.raises(OSError, match="full"):
+        organizer._transfer(a / "IMG_1.CR2", b, full)
+    assert content(a) == before and content(b) == {"img_1.jpg": "another photo"}
+    assert organizer._transfer(a / "IMG_1.CR2", b, safe.move).name == "IMG_1_1.CR2"
+    assert content(b) == {"img_1.jpg": "another photo", "img_1_1.cr2": "mine", "img_1_1.jpg": "mine", "img_1_1.xmp": "mine"}
+    assert not list(a.iterdir())
+
+    fill()                                                                 # a real one: the JPEG is open in another program
+    if os.name == "nt":
+        with (a / "IMG_1.jpg").open():
+            with pytest.raises(PermissionError):
+                organizer._transfer(a / "IMG_1.CR2", b, safe.move)
+        assert content(a) == before and len(content(b)) == 4
+
+
+def _dies_on_bad(path, want_thumb=True):
+    import os
+    from raw_sorter.analyze import Analysis
+    if "bad" in path:
+        os._exit(3)
+    return Analysis(path=path), None
+
+
+def test_a_photo_that_takes_a_process_down(tmp_path, monkeypatch):
+    from raw_sorter import analyze
+    monkeypatch.setattr(analyze, "analyze_file", _dies_on_bad)
+    paths = [f"photo{i}" for i in range(5)] + ["bad1"]
+    found = {a.path: a.error for a, _ in analyze.analyze_many(paths, workers=2)}
+    assert set(found) == set(paths) and [p for p, error in found.items() if error] == ["bad1"]

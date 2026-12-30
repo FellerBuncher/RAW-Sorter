@@ -11,6 +11,7 @@ import io
 import math
 import os
 from concurrent.futures import ProcessPoolExecutor, as_completed
+from concurrent.futures.process import BrokenProcessPool
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Callable, Iterator
@@ -207,21 +208,41 @@ def analyze_many(paths: list[Path], store=None, workers: int = 0, want_thumb: bo
         else:
             todo.append(str(p))
     workers = workers or default_workers()
-    pool = ProcessPoolExecutor(workers) if workers > 1 and len(todo) > 1 else None
-    jobs = as_completed([pool.submit(analyze_file, p, want_thumb) for p in todo]) if pool else (
-        analyze_file(p, want_thumb) for p in todo)
+    for res in _in_processes(todo, workers, want_thumb, should_stop) if workers > 1 and len(todo) > 1 else (
+            analyze_file(p, want_thumb) for p in todo):
+        if should_stop():
+            break
+        if store:
+            store.put_analysis(*res)
+        yield res
+
+
+def _in_processes(paths: list[str], workers: int, want_thumb: bool, should_stop: Callable[[], bool]) -> Iterator[tuple]:
+    """Analyse with several processes. A file so damaged that it takes a process down is found by halving
+    what was left, and only that one is reported as unreadable."""
+    left, pool = dict.fromkeys(paths), ProcessPoolExecutor(min(workers, len(paths)))
     try:
-        for job in jobs:
+        for job in as_completed([pool.submit(analyze_file, p, want_thumb) for p in paths]):
             if should_stop():
+                return
+            try:
+                res = job.result()
+            except BrokenProcessPool:
                 break
-            res = job.result() if pool else job
-            if store:
-                store.put_analysis(*res)
+            left.pop(res[0].path, None)
             yield res
+        else:
+            return
     finally:
-        if pool:
-            procs = list((getattr(pool, "_processes", None) or {}).values())
-            pool.shutdown(wait=False, cancel_futures=True)
-            for p in procs:       # stopped early (folder change, closing, update): don't leave workers behind
-                if p.is_alive():
-                    p.terminate()
+        procs = list((getattr(pool, "_processes", None) or {}).values())
+        pool.shutdown(wait=False, cancel_futures=True)
+        for p in procs:           # stopped early (folder change, closing, update): don't leave workers behind
+            if p.is_alive():
+                p.terminate()
+    rest = list(left)
+    if len(rest) == 1:
+        yield Analysis(path=rest[0], error="This file is damaged"), None
+        return
+    for part in (rest[:len(rest) // 2], rest[len(rest) // 2:]):
+        if part and not should_stop():
+            yield from _in_processes(part, workers, want_thumb, should_stop)
